@@ -65,7 +65,7 @@ export function PresenceChecks() {
         <div className="filters" style={{ padding: 12, borderBottom: '1px solid var(--border)' }}>
           <Select value={status} onChange={setStatus} placeholder="Todos los estados" options={Object.entries(checkStatus).map(([value, v]) => ({ value, label: v.label }))} />
           <Select value={sectorId} onChange={setSectorId} placeholder="Todos los sectores" options={(meta?.sectors ?? []).map((x) => ({ value: x.id, label: x.name }))} />
-          <Select value={periodo} onChange={setPeriodo} options={[{ value: 'hoy', label: 'Hoy y ayer' }, { value: 'todos', label: 'Todo el historial' }]} />
+          <Select value={periodo} onChange={setPeriodo} label="Período" options={[{ value: 'hoy', label: 'Hoy y ayer' }, { value: 'todos', label: 'Todo el historial' }]} />
         </div>
         {isLoading ? <Loading /> : !data?.rows.length ? <Empty title="No hay controles con estos filtros" /> : (
           <div className="table-wrap">
@@ -82,14 +82,14 @@ export function PresenceChecks() {
                     </td>
                     <td>
                       <StatusBadge map={checkStatus} value={r.status} />
-                      {r.incident && <div><a href="#" className="xs" onClick={(e) => { e.preventDefault(); openIncident(r.incident!.id); }}>Ver incidencia</a></div>}
+                      {r.incident && <div><button type="button" className="link-btn xs" onClick={() => openIncident(r.incident!.id)}>Ver incidencia</button></div>}
                     </td>
                     <td className="actions nowrap">
                       {can('checks.run') && ['NO_RESPONDIDO', 'FALLIDO'].includes(r.status) && <button className="btn btn-sm" disabled={retry.isPending} onClick={() => retry.mutate(r.id)}><RefreshCw size={14} /> Reintentar</button>}
                       {can('demo.run') && r.status === 'PENDIENTE' && (
                         <span className="row" style={{ gap: 4, justifyContent: 'flex-end' }}>
-                          <button className="btn btn-sm" title="Demo: simula que el empleado responde dentro de la sede" onClick={() => sim.mutate({ id: r.id, location: 'DENTRO' })}>Simular respuesta</button>
-                          <button className="btn btn-sm btn-ghost" title="Demo: simula una respuesta desde fuera de la sede" onClick={() => sim.mutate({ id: r.id, location: 'FUERA' })}>Fuera</button>
+                          <button className="btn btn-sm" title="Demo: simula que el empleado responde dentro de la sede" onClick={() => sim.mutate({ id: r.id, location: 'DENTRO' })}>Demo: responde</button>
+                          <button className="btn btn-sm btn-ghost" title="Demo: simula una respuesta desde fuera de la sede" onClick={() => sim.mutate({ id: r.id, location: 'FUERA' })}>Demo: fuera</button>
                         </span>
                       )}
                     </td>
@@ -118,7 +118,7 @@ export function ManualCheckModal({ onClose, employeeId }: { onClose: () => void;
       {!employeeId && (
         <Field label="Empleado en turno">
           <SearchInput value={q} onChange={setQ} />
-          <select className="select" size={7} value={emp} onChange={(e) => setEmp(e.target.value)} style={{ height: 'auto', marginTop: 6 }}>
+          <select className="select" aria-label="Empleado" size={7} value={emp} onChange={(e) => setEmp(e.target.value)} style={{ height: 'auto', marginTop: 6 }}>
             {filtered.map((r) => <option key={r.employee.id} value={r.employee.id}>{r.employee.name} · {r.sector.name} · {attendanceStatus[r.status]?.label ?? r.status}</option>)}
           </select>
         </Field>

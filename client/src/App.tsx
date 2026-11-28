@@ -1,4 +1,5 @@
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Link, Navigate, Route, Routes } from 'react-router-dom';
+import { ShieldOff } from 'lucide-react';
 import { useAuth } from './lib/auth';
 import { Layout } from './components/Layout';
 import { Loading } from './components/ui';
@@ -21,6 +22,19 @@ import { Simulator } from './pages/Simulator';
 import { Kiosk } from './pages/Kiosk';
 import { EmployeeApp } from './pages/employee/EmployeeApp';
 
+function Guard({ perm, children }: { perm: string; children: JSX.Element }) {
+  const { can } = useAuth();
+  if (can(perm)) return children;
+  return (
+    <div className="card" style={{ maxWidth: 520, margin: '48px auto', padding: 24, textAlign: 'center' }}>
+      <ShieldOff size={28} style={{ color: 'var(--text-3)' }} />
+      <h1 style={{ fontSize: 20, margin: '10px 0 6px' }}>No tenés acceso a esta sección</h1>
+      <p className="muted">Tu rol no incluye este permiso. Si lo necesitás, pedíselo a un administrador.</p>
+      <Link className="btn btn-primary" to="/" style={{ marginTop: 12 }}>Volver al inicio</Link>
+    </div>
+  );
+}
+
 export function App() {
   const { session, loading, can } = useAuth();
   if (loading) return <Loading />;
@@ -40,21 +54,21 @@ export function App() {
       ) : (
         <Route element={<Layout />}>
           <Route index element={<Dashboard />} />
-          <Route path="asistencia" element={<LiveAttendance />} />
-          <Route path="incidencias" element={<Incidents />} />
-          <Route path="incidencias/:id" element={<Incidents />} />
-          <Route path="empleados" element={<Employees />} />
-          <Route path="empleados/:id" element={<EmployeeProfile />} />
-          <Route path="turnos" element={<Shifts />} />
-          <Route path="fichajes" element={<ClockEvents />} />
-          <Route path="controles" element={<PresenceChecks />} />
-          <Route path="sedes" element={<Sites />} />
-          <Route path="solicitudes" element={<Requests />} />
-          <Route path="reportes" element={<Reports />} />
-          <Route path="notificaciones" element={<Notifications />} />
-          <Route path="configuracion" element={<SettingsPage />} />
-          <Route path="auditoria" element={<Audit />} />
-          <Route path="simulador" element={<Simulator />} />
+          <Route path="asistencia" element={<Guard perm="attendance.view"><LiveAttendance /></Guard>} />
+          <Route path="incidencias" element={<Guard perm="incidents.view"><Incidents /></Guard>} />
+          <Route path="incidencias/:id" element={<Guard perm="incidents.view"><Incidents /></Guard>} />
+          <Route path="empleados" element={<Guard perm="employees.view"><Employees /></Guard>} />
+          <Route path="empleados/:id" element={<Guard perm="employees.view"><EmployeeProfile /></Guard>} />
+          <Route path="turnos" element={<Guard perm="shifts.view"><Shifts /></Guard>} />
+          <Route path="fichajes" element={<Guard perm="clock.view"><ClockEvents /></Guard>} />
+          <Route path="controles" element={<Guard perm="checks.view"><PresenceChecks /></Guard>} />
+          <Route path="sedes" element={<Guard perm="sites.view"><Sites /></Guard>} />
+          <Route path="solicitudes" element={<Guard perm="requests.view"><Requests /></Guard>} />
+          <Route path="reportes" element={<Guard perm="reports.view"><Reports /></Guard>} />
+          <Route path="notificaciones" element={<Guard perm="notifications.view"><Notifications /></Guard>} />
+          <Route path="configuracion" element={<Guard perm="settings.view"><SettingsPage /></Guard>} />
+          <Route path="auditoria" element={<Guard perm="audit.view"><Audit /></Guard>} />
+          <Route path="simulador" element={<Guard perm="demo.run"><Simulator /></Guard>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       )}

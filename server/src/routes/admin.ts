@@ -8,7 +8,7 @@ import { PERMISSIONS } from '../lib/permissions';
 import { empName } from '../lib/serialize';
 import { employeeScope, me, requirePerm } from '../middleware/auth';
 import { audit } from '../services/audit';
-import { placeholderSvg } from '../services/evidence';
+import { placeholderDocumentSvg, placeholderSvg } from '../services/evidence';
 import { DEFAULT_INTEGRATIONS, getSettings } from '../services/settings';
 
 export const adminRouter = Router();
@@ -223,6 +223,25 @@ adminRouter.post(
   }),
 );
 
+/** Foto registrada (enrolamiento facial) del empleado, para comparar con la selfie de un fichaje. */
+adminRouter.get(
+  '/employees/:id/reference-photo',
+  ah(async (req, res) => {
+    const u = me(req);
+    const emp = await prisma.employee.findFirst({ where: { id: req.params.id, companyId: u.companyId } });
+    if (!emp) throw notFound('Empleado');
+    const own = u.employeeId === emp.id;
+    if (!own) {
+      if (!u.permissions.includes('evidence.view')) throw forbidden();
+      if (u.sectorIds && !u.sectorIds.includes(emp.sectorId)) throw forbidden();
+      await audit({ companyId: u.companyId, userId: u.id, action: 'EVIDENCIA_ACCESO', entity: 'Empleado', entityId: emp.id, summary: `Visualizó la foto registrada de ${empName(emp)}` });
+    }
+    res.setHeader('Content-Type', 'image/svg+xml');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(placeholderSvg(empName(emp), emp.avatarColor, 'SIMULACIÓN · foto registrada'));
+  }),
+);
+
 /** Evidencias: acceso autenticado, con permisos y registro de cada visualización. Nunca se exponen públicamente. */
 adminRouter.get(
   '/evidence/:id',
@@ -238,6 +257,13 @@ adminRouter.get(
     await prisma.evidenceAccessLog.create({ data: { evidenceId: ev.id, userId: u.id } });
     if (!own) {
       await audit({ companyId: u.companyId, userId: u.id, action: 'EVIDENCIA_ACCESO', entity: 'Evidencia', entityId: ev.id, summary: `Visualizó la evidencia de ${empName(ev.employee)}` });
+    }
+    if (ev.kind === 'DOCUMENTO') {
+      const req0 = await prisma.leaveRequest.findFirst({ where: { evidenceId: ev.id } });
+      res.setHeader('Content-Type', 'image/svg+xml');
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.send(placeholderDocumentSvg(empName(ev.employee), req0?.reason ?? 'Reposo laboral', ev.createdAt.toLocaleDateString('es-AR')));
+      return;
     }
     const flagged = ev.clockEvent ? ['SOSPECHOSO', 'A_REVISAR', 'PENDIENTE'].includes(ev.clockEvent.status) : ev.presenceCheck ? ev.presenceCheck.status !== 'RESPONDIDO' : false;
     const label = ev.clockEvent?.faceResult === 'SOSPECHOSO' ? 'SIMULACIÓN · posible foto reproducida' : 'SIMULACIÓN · selfie de demostración';

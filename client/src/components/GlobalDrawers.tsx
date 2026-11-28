@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  AlertTriangle, ArrowUpRight, Camera, Check, CheckCircle2, Clock, FileText, MapPin, MessageSquare, Phone, RotateCcw, Send, ShieldAlert, Smartphone, UserRound, X,
+  AlertTriangle, ArrowUpRight, Camera, ChevronDown, Lightbulb, Paperclip, Check, CheckCircle2, Clock, FileText, MapPin, MessageSquare, Phone, RotateCcw, Send, ShieldAlert, Smartphone, UserRound, X,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAction } from '../lib/app';
@@ -10,7 +10,7 @@ import { useAuth } from '../lib/auth';
 import { dateTime, meters, minutes, relative, time, workDay } from '../lib/format';
 import { bio, channel, clockStatus, delivery, geofence, incidentStatus, incidentType, OPEN_INCIDENT, requestStatus, requestType } from '../lib/labels';
 import { GeoMap } from './GeoMap';
-import { Badge, Card, Drawer, Field, Kv, Loading, Modal, Person, Severity, SimBadge, StatusBadge } from './ui';
+import { Badge, Card, Drawer, Field, Kv, Loading, Modal, Person, Severity, SimBadge, StatusBadge, rowLink } from './ui';
 
 export function useDrawers() {
   const [params, setParams] = useSearchParams();
@@ -81,11 +81,17 @@ const ACTION_TEXT: Record<ActionKey, { title: string; button: string; placeholde
   REABRIR: { title: 'Reabrir incidencia', button: 'Reabrir', placeholder: 'Motivo', required: false },
 };
 
+const JUSTIFY_KINDS = ['Enfermedad con certificado', 'Licencia o franco no cargado', 'Trámite personal', 'Problema de transporte', 'Error del sistema o del fichaje', 'Otro motivo'];
+
 export function IncidentActionModal({ incident, action, onClose }: { incident: { id: string; code: string; title: string; employee: { name: string; phone?: string | null; email?: string | null } }; action: ActionKey; onClose: () => void }) {
   const t = ACTION_TEXT[action];
   const [note, setNote] = useState('');
   const [contactChannel, setContactChannel] = useState('Llamado telefónico');
-  const m = useAction(() => api.post(`/incidents/${incident.id}/actions`, { action, note, contactChannel: action === 'CONTACTAR' ? contactChannel : undefined }), {
+  const [kind, setKind] = useState('');
+  const isJustify = action === 'JUSTIFICAR';
+  const fullNote = isJustify && kind ? `${kind}${note.trim() ? `: ${note.trim()}` : ''}` : note;
+  const missing = isJustify ? !kind || (kind === 'Otro motivo' && note.trim().length < 3) : t.required && note.trim().length < 3;
+  const m = useAction(() => api.post(`/incidents/${incident.id}/actions`, { action, note: fullNote, contactChannel: action === 'CONTACTAR' ? contactChannel : undefined }), {
     success: `${incident.code}: ${t.title.toLowerCase()} registrado. Quedó en el historial.`,
     onDone: onClose,
   });
@@ -97,7 +103,7 @@ export function IncidentActionModal({ incident, action, onClose }: { incident: {
       footer={
         <>
           <button className="btn" onClick={onClose}>Cancelar</button>
-          <button className={`btn ${t.tone === 'danger' ? 'btn-danger' : 'btn-primary'}`} disabled={m.isPending || (t.required && note.trim().length < 3)} onClick={() => m.mutate(undefined)}>
+          <button className={`btn ${t.tone === 'danger' ? 'btn-danger' : 'btn-primary'}`} disabled={m.isPending || missing} onClick={() => m.mutate(undefined)}>
             {t.button}
           </button>
         </>
@@ -124,8 +130,19 @@ export function IncidentActionModal({ incident, action, onClose }: { incident: {
         </>
       )}
       {action === 'SOLICITAR_EXPLICACION' && <div className="callout info small"><Send size={16} />El empleado recibirá la solicitud en su app (notificación interna; push y email se simulan).</div>}
-      <Field label={t.required ? 'Motivo (obligatorio)' : 'Comentario'} hint="Toda acción queda registrada con tu usuario, fecha y hora.">
-        <textarea className="textarea" value={note} onChange={(e) => setNote(e.target.value)} placeholder={t.placeholder} autoFocus />
+      {isJustify && (
+        <Field label="Tipo de justificación (obligatorio)">
+          <select className="select" value={kind} onChange={(e) => setKind(e.target.value)} autoFocus>
+            <option value="">Elegí un tipo…</option>
+            {JUSTIFY_KINDS.map((k) => <option key={k}>{k}</option>)}
+          </select>
+        </Field>
+      )}
+      <Field
+        label={isJustify ? (kind === 'Otro motivo' ? 'Detalle (obligatorio)' : 'Detalle (opcional)') : t.required ? 'Motivo (obligatorio)' : 'Comentario'}
+        hint="Toda acción queda registrada con tu usuario, fecha y hora."
+      >
+        <textarea className="textarea" value={note} onChange={(e) => setNote(e.target.value)} placeholder={t.placeholder} autoFocus={!isJustify} />
       </Field>
     </Modal>
   );
@@ -190,12 +207,81 @@ export function CorrectionModal({ attendance, incidentId, defaultField, employee
   );
 }
 
-function Evidence({ id, label }: { id: string; label: string }) {
+const FACE_THRESHOLD = 80;
+
+/** Foto registrada y foto del fichaje lado a lado: sin las dos no se puede decidir si es la misma persona. */
+export function PhotoCompare({ employeeId, evidenceId, score, label, onReady }: { employeeId: string; evidenceId: string | null; score?: number | null; label: string; onReady?: () => void }) {
+  const [loaded, setLoaded] = useState(0);
+  const need = evidenceId ? 2 : 1;
+  const ready = useRef(onReady);
+  ready.current = onReady;
+  useEffect(() => { if (loaded >= need) ready.current?.(); }, [loaded, need]);
+  const inc = () => setLoaded((n) => n + 1);
   return (
-    <figure style={{ margin: 0 }}>
-      <img className="evidence-img" src={`/api/evidence/${id}`} alt={label} />
-      <figcaption className="xs muted" style={{ marginTop: 4, maxWidth: 132 }}>{label}</figcaption>
-    </figure>
+    <div className="stack-sm">
+      <div className="photo-compare">
+        <figure>
+          <img src={`/api/employees/${employeeId}/reference-photo`} alt="Foto registrada del empleado" onLoad={inc} />
+          <figcaption>Foto registrada</figcaption>
+        </figure>
+        <figure>
+          {evidenceId ? <img src={`/api/evidence/${evidenceId}`} alt={label} onLoad={inc} /> : <div className="ph">Sin foto en este fichaje</div>}
+          <figcaption>{label}</figcaption>
+        </figure>
+      </div>
+      {score != null && score > 0 && (
+        <div className="small">
+          Similitud <strong style={{ color: score >= FACE_THRESHOLD ? 'var(--ok)' : 'var(--danger)' }}>{Math.round(score)} %</strong>
+          <span className="muted"> · se considera la misma persona desde {FACE_THRESHOLD} %</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Attachment({ id, title, employee }: { id: string; title: string; employee: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="attachment" onClick={() => setOpen(true)} style={{ cursor: 'pointer', textAlign: 'left', width: '100%' }}>
+        <img src={`/api/evidence/${id}`} alt="" />
+        <span>
+          <span className="row strong" style={{ gap: 6 }}><Paperclip size={14} /> {title}</span>
+          <span className="xs muted" style={{ display: 'block' }}>Documento simulado · tocá para verlo en grande. El acceso queda registrado.</span>
+        </span>
+      </button>
+      {open && (
+        <Modal title={title} subtitle={employee} onClose={() => setOpen(false)} width={560}>
+          <div className="attachment-full"><img src={`/api/evidence/${id}`} alt={`${title} de ${employee}`} /></div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+function MoreMenu({ items }: { items: { key: string; label: string; run: () => void }[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener('mousedown', h);
+    ref.current?.querySelector<HTMLButtonElement>('.menu button')?.focus();
+    return () => document.removeEventListener('mousedown', h);
+  }, [open]);
+  return (
+    <div className="more-menu" ref={ref} onKeyDown={(e) => { if (e.key === 'Escape' && open) { e.stopPropagation(); setOpen(false); } }}>
+      <button type="button" className="btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        Más acciones <ChevronDown size={14} />
+      </button>
+      {open && (
+        <div className="menu" role="menu">
+          {items.map((a) => (
+            <button key={a.key} role="menuitem" type="button" onClick={() => { setOpen(false); a.run(); }}>{a.label}</button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -244,46 +330,60 @@ function IncidentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const isSup = session?.user.role === 'SUPERVISOR';
   const ev = i.clockEvent;
   const clockRelated = !!ev && ['FUERA_DE_GEOCERCA', 'GPS_SOSPECHOSO', 'FICHAJE_SOSPECHOSO', 'ERROR_RECONOCIMIENTO', 'FICHAJE_DUPLICADO', 'DISPOSITIVO_NO_VALIDO', 'ERROR_UBICACION'].includes(i.type);
-  const btn = (a: ActionKey, label: string, variant = '') => (
-    <button key={a} className={`btn ${variant}`} onClick={() => setAction(a)}>
-      {label}
-    </button>
-  );
-  const primary: JSX.Element[] = [];
-  const secondary: JSX.Element[] = [];
+  type Act = { key: string; label: string; run: () => void; tone?: 'primary' | 'danger' };
+  const A = (a: ActionKey, label: string, tone?: Act['tone']): Act => ({ key: a, label, run: () => setAction(a), tone });
+  const canCorrect = !!i.attendance && can('clock.correct');
+  const corr = (field: 'ENTRADA' | 'SALIDA', tone?: Act['tone']): Act => ({ key: 'CORREGIR', label: 'Corregir fichaje', run: () => setCorrect(field), tone });
+  const acts: Act[] = [];
+  let suggestion = '';
   if (manage && open) {
-    if (i.status === 'NUEVA') secondary.push(btn('EN_REVISION', 'Tomar'));
     switch (i.type) {
       case 'AUSENCIA':
-        primary.push(btn('JUSTIFICAR', 'Justificar ausencia', 'btn-primary'));
-        secondary.push(btn('CONTACTAR', 'Contactar'));
+        acts.push(A('JUSTIFICAR', 'Justificar ausencia', 'primary'), A('CONTACTAR', 'Contactar'), A('SOLICITAR_EXPLICACION', 'Pedir explicación'));
+        suggestion = 'Si hay certificado o aviso previo, justificala. Si no, contactá al empleado o a su supervisor.';
         break;
       case 'FICHAJE_INCOMPLETO':
-        if (can('clock.correct') && i.attendance) primary.push(<button key="corr" className="btn btn-primary" onClick={() => setCorrect('SALIDA')}>Corregir fichaje</button>);
+        if (canCorrect) acts.push(corr('SALIDA', 'primary'));
+        acts.push(A('SOLICITAR_EXPLICACION', 'Pedir explicación'), A('CONTACTAR', 'Contactar'));
+        suggestion = 'Confirmá la hora real con el supervisor y corregí el fichaje. El valor original queda guardado.';
         break;
       case 'TARDANZA':
       case 'SALIDA_ANTICIPADA':
+        acts.push(A('JUSTIFICAR', 'Justificar', 'primary'), A('SOLICITAR_EXPLICACION', 'Pedir explicación'), A('CONTACTAR', 'Contactar'));
+        suggestion = 'Si hubo un motivo válido o aviso previo, justificala. Si se repite, pedí una explicación.';
+        break;
       case 'CONTROL_NO_RESPONDIDO':
-        primary.push(btn('JUSTIFICAR', 'Justificar', 'btn-primary'));
-        secondary.push(btn('CONTACTAR', 'Contactar'));
+        acts.push(A('CONTACTAR', 'Contactar', 'primary'), A('JUSTIFICAR', 'Justificar'), A('SOLICITAR_EXPLICACION', 'Pedir explicación'));
+        suggestion = 'Confirmá con el supervisor si la persona está en su puesto antes de decidir.';
         break;
       case 'HORAS_EXTRA':
-        primary.push(btn('APROBAR', 'Aprobar horas extra', 'btn-primary'));
-        secondary.push(btn('RECHAZAR', 'Rechazar', 'btn-danger'));
+        acts.push(A('APROBAR', 'Aprobar horas extra', 'primary'), A('RECHAZAR', 'Rechazar', 'danger'));
+        suggestion = 'Aprobá solo si las horas fueron autorizadas por el supervisor del sector.';
         break;
       default:
         if (clockRelated) {
-          primary.push(btn('APROBAR', 'Validar fichaje', 'btn-primary'));
-          if (!isSup) secondary.push(btn('RECHAZAR', 'Rechazar fichaje', 'btn-danger'));
+          // Sin acción destacada: validar o rechazar requiere mirar la evidencia primero.
+          acts.push(A('APROBAR', 'Validar fichaje'));
+          if (!isSup) acts.push(A('RECHAZAR', 'Rechazar fichaje', 'danger'));
+          acts.push(A('SOLICITAR_EXPLICACION', 'Pedir explicación'));
+          suggestion = ['ERROR_RECONOCIMIENTO', 'FICHAJE_SOSPECHOSO'].includes(i.type)
+            ? 'Compará la foto registrada con la del fichaje antes de validar o rechazar.'
+            : 'Revisá la ubicación en el mapa y confirmá con el supervisor antes de validar o rechazar.';
+        } else {
+          acts.push(A('RESOLVER', 'Marcar como resuelta', 'primary'), A('SOLICITAR_EXPLICACION', 'Pedir explicación'));
         }
     }
-    secondary.push(btn('SOLICITAR_EXPLICACION', 'Solicitar explicación'));
-    if (i.attendance && can('clock.correct') && i.type !== 'FICHAJE_INCOMPLETO') secondary.push(<button key="corr2" className="btn" onClick={() => setCorrect(i.type === 'SALIDA_ANTICIPADA' ? 'SALIDA' : 'ENTRADA')}>Corregir fichaje</button>);
-    secondary.push(btn('ESCALAR', isSup ? 'Escalar a RRHH' : 'Escalar al supervisor'));
-    secondary.push(btn('RESOLVER', 'Marcar como resuelta'));
-    if (!isSup) secondary.push(btn('DESCARTAR', 'Descartar con motivo', 'btn-ghost'));
+    const extra: Act[] = [];
+    if (i.status === 'NUEVA') extra.push(A('EN_REVISION', 'Asignármela'));
+    extra.push(A('CONTACTAR', 'Contactar'), A('SOLICITAR_EXPLICACION', 'Pedir explicación'));
+    if (canCorrect) extra.push(corr(i.type === 'SALIDA_ANTICIPADA' || i.type === 'FICHAJE_INCOMPLETO' ? 'SALIDA' : 'ENTRADA'));
+    extra.push(A('ESCALAR', isSup ? 'Escalar a RRHH' : 'Escalar al supervisor'), A('RESOLVER', 'Marcar como resuelta'));
+    if (!isSup) extra.push(A('DESCARTAR', 'Descartar con motivo'));
+    for (const e of extra) if (!acts.some((a) => a.key === e.key)) acts.push(e);
   }
-  if (manage && !open && !isSup) secondary.push(btn('REABRIR', 'Reabrir'));
+  if (manage && !open && !isSup) acts.push(A('REABRIR', 'Reabrir'));
+  const visible = acts.slice(0, 3);
+  const more = acts.slice(3);
 
   const shift = i.attendance?.assignment;
   return (
@@ -307,11 +407,13 @@ function IncidentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
           </div>
         }
         foot={
-          primary.length || secondary.length ? (
-            <>
-              {primary}
-              {secondary}
-            </>
+          acts.length ? (
+            <div className="split-actions">
+              {visible.map((a) => (
+                <button key={a.key} className={`btn ${a.tone === 'primary' ? 'btn-primary' : a.tone === 'danger' ? 'btn-danger' : ''}`} onClick={a.run}>{a.label}</button>
+              ))}
+              {more.length > 0 && <MoreMenu items={more} />}
+            </div>
           ) : (
             <span className="small muted">{open ? 'Solo lectura para tu rol.' : `Incidencia ${incidentStatus[i.status]?.label.toLowerCase()}${i.resolvedAt ? ` el ${dateTime(i.resolvedAt)}` : ''}.`}</span>
           )
@@ -322,6 +424,13 @@ function IncidentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
             <AlertTriangle size={18} />
             <div>{i.description}</div>
           </div>
+
+          {suggestion && (
+            <div className="suggest row" style={{ alignItems: 'flex-start', gap: 8 }}>
+              <Lightbulb size={16} style={{ color: 'var(--primary)', flex: 'none', marginTop: 2 }} />
+              <div><b>Sugerencia:</b> {suggestion} <span className="muted">La decisión es tuya; nada se aplica solo.</span></div>
+            </div>
+          )}
 
           {(i.expectedValue || i.registeredValue) && (
             <div className="compare">
@@ -381,7 +490,7 @@ function IncidentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
                       </thead>
                       <tbody>
                         {i.attendance.clockEvents.map((c) => (
-                          <tr key={c.id} className="clickable" onClick={() => openClock(c.id)}>
+                          <tr key={c.id} className="clickable" {...rowLink(() => openClock(c.id))}>
                             <td>{c.type === 'ENTRADA' ? 'Entrada' : 'Salida'}</td>
                             <td className="mono">
                               {time(c.correctedTimestamp ?? c.timestamp)}
@@ -416,10 +525,14 @@ function IncidentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
 
           {(ev?.evidenceId || i.presenceCheck?.evidenceId || ev?.riskSignals?.length || i.presenceCheck) && (
             <Card title="Evidencia" icon={<Camera size={18} />} actions={<span className="badge sim">Biometría simulada</span>}>
-              <div className="row" style={{ alignItems: 'flex-start', gap: 20, flexWrap: 'wrap' }}>
-                {ev?.evidenceId && <Evidence id={ev.evidenceId} label={`Selfie de ${ev.type.toLowerCase()} · ${time(ev.timestamp)}`} />}
-                {i.presenceCheck?.evidenceId && <Evidence id={i.presenceCheck.evidenceId} label={`Selfie del control · ${time(i.presenceCheck.respondedAt)}`} />}
-                <div style={{ flex: 1, minWidth: 240 }} className="stack-sm">
+              <div className="stack">
+                {ev && (ev.evidenceId || ev.faceResult !== 'NO_REALIZADO') && (
+                  <PhotoCompare employeeId={i.employee.id} evidenceId={ev.evidenceId} score={ev.faceScore} label={`Foto del fichaje · ${time(ev.timestamp)}`} />
+                )}
+                {i.presenceCheck?.evidenceId && (
+                  <PhotoCompare employeeId={i.employee.id} evidenceId={i.presenceCheck.evidenceId} label={`Foto del control · ${time(i.presenceCheck.respondedAt)}`} />
+                )}
+                <div className="stack-sm">
                   {ev && (
                     <Kv
                       items={[
@@ -469,7 +582,8 @@ function IncidentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
                         <StatusBadge map={requestStatus} value={r.status} />
                       </div>
                       <div className="small">{r.reason}</div>
-                      <div className="xs muted">{relative(r.createdAt)}{r.evidenceId ? ' · Documentación adjunta (simulada)' : ''}</div>
+                      <div className="xs muted">{relative(r.createdAt)}</div>
+                      {r.evidenceId && <div style={{ marginTop: 6 }}><Attachment id={r.evidenceId} title="Certificado adjunto" employee={i.employee.name} /></div>}
                     </div>
                     {r.status === 'PENDIENTE' && can('requests.review') && (
                       <div className="row">
@@ -546,6 +660,7 @@ function ClockDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const [decision, setDecision] = useState<'APROBAR' | 'RECHAZAR' | null>(null);
   const [note, setNote] = useState('');
   const [correct, setCorrect] = useState(false);
+  const [photosReady, setPhotosReady] = useState(false);
   const review = useAction(() => api.post(`/clock-events/${id}/review`, { decision, note }), { success: 'Fichaje revisado y registrado en la auditoría', onDone: () => setDecision(null) });
   if (!c)
     return (
@@ -574,7 +689,11 @@ function ClockDrawer({ id, onClose }: { id: string; onClose: () => void }) {
         foot={
           can('clock.correct') ? (
             <>
-              {reviewable && <button className="btn btn-primary" onClick={() => setDecision('APROBAR')}><Check size={16} /> Validar fichaje</button>}
+              {reviewable && (
+                <button className="btn btn-primary" disabled={!!c.evidenceId && !photosReady} title={c.evidenceId && !photosReady ? 'Esperá a que carguen las fotos para comparar' : undefined} onClick={() => setDecision('APROBAR')}>
+                  <Check size={16} /> Validar fichaje
+                </button>
+              )}
               {reviewable && <button className="btn btn-danger" onClick={() => setDecision('RECHAZAR')}><X size={16} /> Rechazar</button>}
               {c.attendance && <button className="btn" onClick={() => setCorrect(true)}><RotateCcw size={16} /> Corregir hora</button>}
             </>
@@ -593,6 +712,11 @@ function ClockDrawer({ id, onClose }: { id: string; onClose: () => void }) {
               ))}
             </div>
           )}
+          {c.evidenceId && (
+            <Card title="¿Es la misma persona?" icon={<Camera size={18} />} actions={<span className="badge sim">Imágenes simuladas</span>}>
+              <PhotoCompare employeeId={c.employee.id} evidenceId={c.evidenceId} score={c.faceScore} label="Foto del fichaje" onReady={() => setPhotosReady(true)} />
+            </Card>
+          )}
           <Card title="Datos del fichaje" icon={<Smartphone size={18} />}>
             <Kv
               items={[
@@ -610,11 +734,6 @@ function ClockDrawer({ id, onClose }: { id: string; onClose: () => void }) {
               ]}
             />
           </Card>
-          {c.evidenceId && (
-            <Card title="Evidencia" icon={<Camera size={18} />} actions={<span className="badge sim">Imagen simulada</span>}>
-              <Evidence id={c.evidenceId} label="Selfie del fichaje" />
-            </Card>
-          )}
           {c.riskSignals?.length > 0 && (
             <Card title="Análisis de riesgo" icon={<ShieldAlert size={18} />}>
               <RiskBlock score={c.riskScore} signals={c.riskSignals} />

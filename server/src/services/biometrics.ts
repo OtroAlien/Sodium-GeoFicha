@@ -4,6 +4,9 @@
  * Para producción se implementa la misma interfaz con Amazon Rekognition Face Liveness
  * (CreateFaceLivenessSession + CompareFaces) u otro proveedor.
  */
+/** Similitud mínima (%) para considerar que el rostro coincide con la foto registrada. */
+export const FACE_MATCH_THRESHOLD = 80;
+
 export type BioOutcome = 'APROBADO' | 'FALLIDO' | 'SOSPECHOSO';
 
 export interface FaceVerification {

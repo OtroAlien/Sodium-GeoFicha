@@ -269,6 +269,9 @@ model CompanySettings {
   gpsMinAccuracyMeters     Int     @default(60)
   riskReviewThreshold      Int     @default(50)
   photoRetentionDays       Int     @default(90)
+  engineHeartbeatAt        DateTime? // último ciclo del motor: sirve para detectar cortes del servicio
+  outageFrom               DateTime? // último corte detectado
+  outageTo                 DateTime?
   locationOnlyDuringShift  Boolean @default(true)
   requireConsent           Boolean @default(true)
   presenceChecks           Json // { enabled, perShift, responseMinutes, retries, sectorIds, shiftTypes, mode, windowStart, windowEnd }

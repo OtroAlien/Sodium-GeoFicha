@@ -3,6 +3,7 @@ import type { ClockStatus, ClockType, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { DateTime } from 'luxon';
 import { prisma } from '../db';
+import { employeeIdsMatching } from '../lib/search';
 import { ah, HttpError, notFound, str } from '../lib/http';
 import { clockStatusLabel, incidentCode } from '../lib/labels';
 import { empName } from '../lib/serialize';
@@ -24,39 +25,46 @@ clockRouter.get(
     const and: Prisma.ClockEventWhereInput[] = [];
     const from = parseDateParam(q.from);
     const to = parseDateParam(q.to);
-    if (from) and.push({ timestamp: { gte: localDayStart(from, u.timezone) } });
-    if (to) and.push({ timestamp: { lt: localDayStart(addDays(to, 1), u.timezone) } });
+    const revision = str(q.revision) === 'true';
+    // Lo pendiente de revisar se muestra sin importar la fecha: no debe quedar oculto por el período.
+    const dateAnd: Prisma.ClockEventWhereInput[] = [];
+    if (from) dateAnd.push({ timestamp: { gte: localDayStart(from, u.timezone) } });
+    if (to) dateAnd.push({ timestamp: { lt: localDayStart(addDays(to, 1), u.timezone) } });
+    if (!revision) and.push(...dateAnd);
     if (str(q.employeeId)) and.push({ employeeId: str(q.employeeId) });
     if (str(q.siteId)) and.push({ siteId: str(q.siteId) });
     if (str(q.sectorId)) and.push({ employee: { sectorId: str(q.sectorId) } });
     if (str(q.type)) and.push({ type: str(q.type) as ClockType });
     if (str(q.status)) and.push({ status: str(q.status) as ClockStatus });
-    if (str(q.revision) === 'true') and.push({ status: { in: ['PENDIENTE', 'A_REVISAR', 'SOSPECHOSO'] } });
+    if (revision) and.push({ status: { in: ['PENDIENTE', 'A_REVISAR', 'SOSPECHOSO'] } });
     const risk = str(q.risk);
     if (risk === 'ALTO') and.push({ riskScore: { gte: 60 } });
     if (risk === 'MEDIO') and.push({ riskScore: { gte: 30, lt: 60 } });
     if (risk === 'BAJO') and.push({ riskScore: { lt: 30 } });
     const qq = str(q.q);
     if (qq)
-      and.push({
-        employee: {
-          OR: [
-            { firstName: { contains: qq, mode: 'insensitive' } },
-            { lastName: { contains: qq, mode: 'insensitive' } },
-            { legajo: { contains: qq, mode: 'insensitive' } },
-          ],
-        },
-      });
+      and.push({ employeeId: { in: await employeeIdsMatching(u.companyId, qq) } });
     if (and.length) where.AND = and;
-    const rows = await prisma.clockEvent.findMany({
-      where,
-      include: { employee: { include: { sector: true } }, site: true, device: true },
-      orderBy: { timestamp: 'desc' },
-      take: Number(q.limit) || 250,
-    });
+    const pageSize = Math.min(Number(q.limit) || 50, 250);
+    const page = Math.max(Number(q.page) || 1, 1);
+    const [rows, total, okInPeriod] = await Promise.all([
+      prisma.clockEvent.findMany({
+        where,
+        include: { employee: { include: { sector: true } }, site: true, device: true },
+        orderBy: { timestamp: 'desc' },
+        take: pageSize,
+        skip: (page - 1) * pageSize,
+      }),
+      prisma.clockEvent.count({ where }),
+      prisma.clockEvent.count({ where: { companyId: u.companyId, employee: employeeScope(u), status: { in: ['CORRECTO', 'APROBADO', 'CORREGIDO'] }, AND: dateAnd } }),
+    ]);
     const reviewCount = await prisma.clockEvent.count({ where: { companyId: u.companyId, employee: employeeScope(u), status: { in: ['PENDIENTE', 'A_REVISAR', 'SOSPECHOSO'] } } });
     res.json({
       reviewCount,
+      total,
+      page,
+      pageSize,
+      okInPeriod,
       rows: rows.map((c) => ({
         id: c.id,
         type: c.type,

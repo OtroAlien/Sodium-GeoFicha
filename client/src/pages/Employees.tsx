@@ -5,7 +5,7 @@ import { api } from '../lib/api';
 import { useMeta, useScope } from '../lib/app';
 import { relative } from '../lib/format';
 import { attendanceStatus, employeeStatus, employeeType } from '../lib/labels';
-import { Badge, Card, Empty, Loading, PageHead, Person, SearchInput, Select, StatusBadge } from '../components/ui';
+import { Badge, Card, Empty, Loading, PageHead, Person, SearchInput, Select, StatusBadge, rowLink } from '../components/ui';
 
 export interface EmployeeRow {
   id: string; name: string; legajo: string; dni: string; position: string; type: string; status: string; avatarColor: string;
@@ -61,7 +61,7 @@ export function Employees() {
               </thead>
               <tbody>
                 {data.rows.map((r) => (
-                  <tr key={r.id} className="clickable" onClick={() => nav(`/empleados/${r.id}`)}>
+                  <tr key={r.id} className="clickable" {...rowLink(() => nav(`/empleados/${r.id}`))}>
                     <td><Person id={r.id} name={r.name} color={r.avatarColor} meta={`Legajo ${r.legajo} · DNI ${r.dni}`} /></td>
                     <td className="small hide-sm">{r.position}<div className="xs muted">{employeeType[r.type]}</div></td>
                     <td className="small">{r.sector}<div className="xs muted">{r.site}{r.supervisor ? ` · ${r.supervisor}` : ''}</div></td>

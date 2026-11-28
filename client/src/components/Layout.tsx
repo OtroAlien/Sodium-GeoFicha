@@ -8,14 +8,15 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { useMeta, useScope } from '../lib/app';
+
 import { TZ, longDate } from '../lib/format';
 import { Avatar } from './ui';
+import { GlobalSearch } from './GlobalSearch';
 import { Logo } from './Logo';
 import { NotificationsPopover } from './NotificationsPopover';
 import { GlobalDrawers } from './GlobalDrawers';
 
-interface NavCounts { incidents: number; urgent: number; requests: number; review: number; unread: number }
+interface NavCounts { incidents: number; urgent: number; requests: number; review: number; unread: number; mine: number }
 
 export function useNavCounts() {
   return useQuery({ queryKey: ['nav-counts'], queryFn: () => api.get<NavCounts>('/nav-counts'), refetchInterval: 20_000 });
@@ -44,7 +45,7 @@ const DEMO_USERS = [
 ];
 
 function ProfileMenu() {
-  const { session, logout, switchTo } = useAuth();
+  const { session, logout, switchTo, can } = useAuth();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const nav = useNavigate();
@@ -94,6 +95,15 @@ function ProfileMenu() {
               ))}
             </>
           )}
+          {session.demoTools && (
+            <>
+              <hr />
+              <div className="xs muted" style={{ padding: '4px 10px' }}>Herramientas de demostración</div>
+              {can('demo.run') && <button onClick={() => { setOpen(false); nav('/simulador'); }}><FlaskConical size={16} /> Simulador de escenarios</button>}
+              {can('kiosk.use') && <button onClick={() => { setOpen(false); nav('/kiosco'); }}><MonitorSmartphone size={16} /> Modo kiosco</button>}
+              {u.employeeId && can('self.use') && <button onClick={() => { setOpen(false); nav('/app'); }}><Smartphone size={16} /> Mi app de fichaje</button>}
+            </>
+          )}
           <hr />
           <button onClick={() => logout()}>
             <LogOut size={16} /> Cerrar sesión
@@ -106,8 +116,6 @@ function ProfileMenu() {
 
 export function Layout() {
   const { session, can } = useAuth();
-  const { data: meta } = useMeta();
-  const { siteId, sectorId, setSite, setSector } = useScope();
   const { data: counts } = useNavCounts();
   const [menuOpen, setMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -115,7 +123,6 @@ export function Layout() {
   useEffect(() => setMenuOpen(false), [loc.pathname]);
   if (!session) return null;
 
-  const sectors = (meta?.sectors ?? []).filter((s) => !siteId || s.siteId === siteId);
   const item = (to: string, label: string, Icon: typeof Home, perm?: string, count?: number, neutral?: boolean) =>
     (!perm || can(perm)) && (
       <NavLink to={to} end={to === '/'}>
@@ -132,24 +139,20 @@ export function Layout() {
         <nav className="nav">
           {item('/', 'Inicio', Home, 'dashboard.view')}
           {item('/asistencia', 'Asistencia en vivo', Activity, 'attendance.view')}
-          {item('/incidencias', 'Incidencias', TriangleAlert, 'incidents.view', counts?.urgent)}
-          {item('/solicitudes', 'Licencias y solicitudes', FileText, 'requests.view', counts?.requests, true)}
+          {can('incidents.view') && <div className="nav-section">Para resolver</div>}
+          {item('/incidencias', 'Incidencias', TriangleAlert, 'incidents.view', counts?.incidents)}
+          {item('/fichajes', 'Fichajes a revisar', Fingerprint, 'clock.view', counts?.review)}
+          {item('/solicitudes', 'Solicitudes', FileText, 'requests.view', counts?.requests)}
           <div className="nav-section">Personal</div>
           {item('/empleados', 'Empleados', Users, 'employees.view')}
           {item('/turnos', 'Turnos', CalendarClock, 'shifts.view')}
-          {item('/fichajes', 'Fichajes', Fingerprint, 'clock.view', counts?.review, true)}
           {item('/controles', 'Controles de presencia', RadioTower, 'checks.view')}
-          <div className="nav-section">Organización</div>
-          {item('/sedes', 'Sedes y geocercas', Building2, 'sites.view')}
           {item('/reportes', 'Reportes', FileBarChart, 'reports.view')}
-          {item('/notificaciones', 'Notificaciones', Bell, 'notifications.view', counts?.unread, true)}
-          {(can('settings.view') || can('audit.view')) && <div className="nav-section">Sistema</div>}
+          {(can('sites.view') || can('settings.view') || can('audit.view')) && <div className="nav-section">Administración</div>}
+          {item('/sedes', 'Sedes y geocercas', Building2, 'sites.view')}
           {item('/configuracion', 'Configuración', Settings, 'settings.view')}
           {item('/auditoria', 'Auditoría', ShieldCheck, 'audit.view')}
-          {session.demoTools && (can('demo.run') || can('kiosk.use')) && <div className="nav-section">Demostración</div>}
-          {session.demoTools && item('/simulador', 'Simulador de escenarios', FlaskConical, 'demo.run')}
-          {item('/kiosco', 'Modo kiosco', MonitorSmartphone, 'kiosk.use')}
-          {session.user.employeeId && item('/app', 'Mi app de fichaje', Smartphone, 'self.use')}
+          {session.user.role === 'EMPLEADO' && item('/app', 'Mi app de fichaje', Smartphone, 'self.use')}
         </nav>
         <div className="sidebar-foot">
           <div className="row" style={{ gap: 6 }}>
@@ -169,22 +172,7 @@ export function Layout() {
             <Clock />
           </div>
           <div className="spacer" />
-          {meta && session.user.role !== 'EMPLEADO' && (
-            <div className="row hide-sm">
-              <select className="select" value={siteId} onChange={(e) => setSite(e.target.value)} aria-label="Sede" style={{ width: 170 }}>
-                <option value="">Todas las sedes</option>
-                {meta.sites.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
-                ))}
-              </select>
-              <select className="select" value={sectorId} onChange={(e) => setSector(e.target.value)} aria-label="Sector" style={{ width: 210 }}>
-                <option value="">{session.user.sectorIds ? 'Mis sectores' : 'Todos los sectores'}</option>
-                {sectors.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
-                ))}
-              </select>
-            </div>
-          )}
+          {session.user.role !== 'EMPLEADO' && can('employees.view') && <GlobalSearch />}
           <div className="bell" style={{ position: 'relative' }}>
             <button className="btn btn-ghost btn-icon" onClick={() => setNotifOpen(!notifOpen)} aria-label={`Notificaciones (${counts?.unread ?? 0} sin leer)`}>
               <Bell size={20} />

@@ -3,28 +3,28 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { DateTime } from 'luxon';
 import {
-  AlertTriangle, ArrowRight, CalendarCheck2, CheckCircle2, Clock4, FileWarning, MapPinOff, RadioTower, UserCheck, UserX, Eye, Phone, Ban, UserRound,
+  AlertTriangle, ArrowRight, CheckCircle2, Clock4, ShieldAlert, UserCheck, UserX, Eye, Phone, Ban, UserRound,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useMeta, useScope } from '../lib/app';
-import { relative, TZ } from '../lib/format';
+import { dateTime, relative, TZ } from '../lib/format';
 import { incidentStatus, incidentType } from '../lib/labels';
-import { Card, Empty, Loading, Person, Severity, SimBadge, StatusBadge } from '../components/ui';
+import { Card, Empty, Loading, Person, Severity, SimBadge, StatusBadge, rowLink } from '../components/ui';
 import { useDrawers, IncidentActionModal } from '../components/GlobalDrawers';
-import { LiveTable, type LiveRow } from '../components/LiveTable';
 import { Kebab } from '../components/Kebab';
 
 interface Counts {
-  programados: number; presentes: number; ausentes: number; tarde: number; incompletos: number; fueraDeSede: number; sospechosos: number;
-  controlesPendientes: number; controlesIncumplidos: number; licencia: number; retirados: number; noLlegaron: number; porComenzar: number; conIncidencias: number;
+  programados: number; presentes: number; ausentes: number; ausentesJustificadas: number; ausentesSinJustificar: number; tarde: number; incompletos: number; incompletosHoy: number; incompletosAnteriores: number;
+  fueraDeSede: number; sospechosos: number; controlesPendientes: number; controlesIncumplidos: number; licencia: number; retirados: number; noLlegaron: number; porComenzar: number; conIncidencias: number;
 }
 interface AttentionItem {
-  id: string; number: number; type: string; severity: string; status: string; title: string; description: string; occurredAt: string; isSimulated: boolean;
+  id: string; number: number; type: string; severity: string; status: string; title: string; description: string; occurredAt: string; isSimulated: boolean; assignedToId: string | null;
   employee: { id: string; name: string; legajo: string; avatarColor: string; phone: string | null; email: string | null }; sector: string; site: string;
 }
 interface DashboardData {
-  counts: Counts; openIncidents: number; urgentIncidents: number; attention: AttentionItem[]; attentionTotal: number;
+  outage: { from: string; to: string } | null;
+  counts: Counts; openIncidents: number; urgentIncidents: number; attention: AttentionItem[]; attentionTotal: number; mine: number; reviewClocks: number; pendingRequests: number; suspicious: number;
   bySector: { id: string; name: string; programados: number; presentes: number; ausentes: number; tarde: number; alertas: number }[];
 }
 
@@ -44,8 +44,7 @@ export function Dashboard() {
   const [action, setAction] = useState<{ item: AttentionItem; action: ActionKey } | null>(null);
   const params = { siteId, sectorId };
   const { data, isLoading } = useQuery({ queryKey: ['dashboard', params], queryFn: () => api.get<DashboardData>('/dashboard', params), refetchInterval: 15_000 });
-  const [liveFilter, setLiveFilter] = useState('CON_ALERTA');
-  const live = useQuery({ queryKey: ['live', { ...params, estado: liveFilter, limit: 10 }], queryFn: () => api.get<{ rows: LiveRow[]; total: number }>('/attendance/live', { ...params, estado: liveFilter, limit: 10 }), refetchInterval: 15_000 });
+  const [onlyMine, setOnlyMine] = useState(false);
 
   if (isLoading || !data) return <Loading />;
   const c = data.counts;
@@ -61,17 +60,17 @@ export function Dashboard() {
       {hint && <span className="hint">{hint}</span>}
     </Link>
   );
-  const total = Math.max(c.programados, 1);
-  const segments = [
-    { k: 'Presentes', v: c.presentes, color: '#16a34a', to: q('PRESENTES') },
-    { k: 'Se retiraron', v: c.retirados, color: '#94a3b8', to: q('SALIDA_REGISTRADA') },
-    { k: 'Ausentes', v: c.ausentes, color: '#dc2626', to: q('AUSENTE') },
-    { k: 'Fichaje incompleto', v: c.incompletos, color: '#f59e0b', to: q('INCOMPLETO') },
-    { k: 'Todavía no llegaron', v: c.noLlegaron, color: '#fb923c', to: q('NO_LLEGO') },
-    { k: 'En licencia', v: c.licencia, color: '#60a5fa', to: q('LICENCIA') },
-    { k: 'Turno por comenzar', v: c.porComenzar, color: '#e2e8f0', to: q('POR_COMENZAR') },
+  const pendingTotal = data.attentionTotal + data.reviewClocks + data.pendingRequests;
+  const items = onlyMine ? data.attention.filter((a) => a.assignedToId === session?.user.id) : data.attention;
+  const atRisk = data.bySector.filter((s) => s.ausentes > 0 || s.alertas > 0).slice(0, 6);
+  const toReview = data.reviewClocks;
+  const more: [string, number, string][] = [
+    [c.incompletosAnteriores ? `Fichajes incompletos (${c.incompletosAnteriores} de días anteriores)` : 'Fichajes incompletos', c.incompletos, '/incidencias?filtro=pendientes&type=FICHAJE_INCOMPLETO'],
+    ['Fuera de sede', c.fueraDeSede, q('FUERA_DE_SEDE')],
+    ['Controles sin responder', c.controlesIncumplidos, '/controles?status=NO_RESPONDIDO'],
+    ['Todavía no llegaron', c.noLlegaron, q('NO_LLEGO')],
+    ['En licencia', c.licencia, q('LICENCIA')],
   ];
-  const needsAttention = data.attentionTotal;
 
   return (
     <div className="stack" style={{ gap: 20 }}>
@@ -79,64 +78,63 @@ export function Dashboard() {
         <div>
           <h1>{greeting()}, {session?.user.name.split(' ')[0]}</h1>
           <p>
-            Así está la jornada en {scopeName}.{' '}
-            {needsAttention > 0 ? (
-              <strong style={{ color: 'var(--danger)' }}>{needsAttention} {needsAttention === 1 ? 'situación requiere' : 'situaciones requieren'} atención.</strong>
+            {pendingTotal > 0 ? (
+              <>
+                <strong style={{ color: 'var(--text)' }}>Tenés {pendingTotal} {pendingTotal === 1 ? 'pendiente' : 'pendientes'}</strong> en {scopeName}: {data.attentionTotal} {data.attentionTotal === 1 ? 'incidencia' : 'incidencias'}
+                {data.urgentIncidents > 0 && <> (<strong style={{ color: 'var(--danger)' }}>{data.urgentIncidents} urgentes o altas</strong>)</>}, {toReview} {toReview === 1 ? 'fichaje' : 'fichajes'} a revisar y {data.pendingRequests} {data.pendingRequests === 1 ? 'solicitud' : 'solicitudes'}.
+                {data.mine > 0 && <> {data.mine} {data.mine === 1 ? 'está asignada' : 'están asignadas'} a vos.</>}
+              </>
             ) : (
-              <strong style={{ color: 'var(--ok)' }}>No hay situaciones pendientes.</strong>
+              <strong style={{ color: 'var(--ok)' }}>No hay nada pendiente en {scopeName}.</strong>
             )}
           </p>
         </div>
         <div className="row-wrap">
-          <Link className="btn" to="/incidencias">Bandeja de incidencias</Link>
-          <Link className="btn btn-primary" to="/asistencia">Asistencia en vivo <ArrowRight size={16} /></Link>
+          <Link className="btn btn-primary" to="/incidencias?filtro=pendientes">Ir a incidencias <ArrowRight size={16} /></Link>
         </div>
       </div>
 
-      <div className="stats">
-        {stat('Programados hoy', c.programados, CalendarCheck2, 'info', '/asistencia', `${c.porComenzar} turnos por comenzar`)}
-        {stat('Presentes ahora', c.presentes, UserCheck, 'ok', q('PRESENTES'), `${c.retirados} ya se retiraron`)}
-        {stat('Ausentes', c.ausentes, UserX, c.ausentes ? 'danger' : 'neutral', q('AUSENTE'), c.noLlegaron ? `${c.noLlegaron} todavía no llegaron` : 'Sin registrar entrada')}
-        {stat('Llegaron tarde', c.tarde, Clock4, c.tarde ? 'warn' : 'neutral', q('TARDE'), 'Fuera de la tolerancia')}
-        {stat('Fichajes incompletos', c.incompletos, FileWarning, c.incompletos ? 'warn' : 'neutral', q('INCOMPLETO'), 'Entrada sin salida')}
-        {stat('Con incidencias pendientes', c.conIncidencias, AlertTriangle, c.conIncidencias ? 'danger' : 'neutral', '/incidencias?filtro=pendientes', `${data.urgentIncidents} urgentes o altas`)}
-        {stat('Fuera de sede', c.fueraDeSede, MapPinOff, c.fueraDeSede ? 'danger' : 'neutral', q('FUERA_DE_SEDE'), `${c.sospechosos} con fichaje sospechoso`)}
-        {stat('Controles pendientes', c.controlesPendientes, RadioTower, 'info', '/controles?status=PENDIENTE', `${c.controlesIncumplidos} sin responder hoy`)}
-      </div>
-
-      <Card title="Estado de la jornada" actions={<span className="small muted">Se actualiza automáticamente</span>}>
-        <div className="stack-sm">
-          <p style={{ fontSize: 15 }}>
-            <strong>{c.programados}</strong> empleados programados · <strong>{c.presentes}</strong> presentes · <strong style={{ color: c.ausentes ? 'var(--danger)' : undefined }}>{c.ausentes}</strong> ausentes ·{' '}
-            <strong>{c.tarde}</strong> tardanzas · <strong>{c.incompletos}</strong> fichajes incompletos · <strong>{needsAttention}</strong> alertas para revisar · <strong>{c.controlesPendientes}</strong> controles pendientes
-          </p>
-          <div className="bar" role="img" aria-label="Distribución de la jornada">
-            {segments.filter((s) => s.v > 0).map((s) => (
-              <div key={s.k} title={`${s.k}: ${s.v}`} style={{ width: `${(s.v / total) * 100}%`, background: s.color, cursor: 'pointer' }} onClick={() => nav(s.to)} />
-            ))}
-          </div>
-          <div className="legend">
-            {segments.map((s) => (
-              <Link key={s.k} to={s.to} style={{ color: 'inherit' }}>
-                <span><i style={{ background: s.color }} />{s.k} <strong>{s.v}</strong></span>
-              </Link>
-            ))}
+      {data.outage && (
+        <div className="callout warn">
+          <AlertTriangle size={18} />
+          <div>
+            <strong>El sistema estuvo sin servicio</strong> del {dateTime(data.outage.from)} al {dateTime(data.outage.to)}. Mientras tanto nadie pudo fichar, así que las ausencias y fichajes incompletos de ese período <strong>no se generaron automáticamente</strong>. Revisalos en <Link to="/asistencia">Asistencia</Link> antes de tomar decisiones.
           </div>
         </div>
-      </Card>
+      )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.65fr) minmax(300px, 1fr)', gap: 20 }} className="dash-grid">
+      <div className="stats stats-4">
+        {stat('Presentes ahora', c.presentes, UserCheck, 'ok', q('PRESENTES'), `de ${c.programados} programados hoy`)}
+        {stat('Ausentes', c.ausentes, UserX, c.ausentesSinJustificar ? 'danger' : 'neutral', q('AUSENTE'), c.ausentes ? `${c.ausentesSinJustificar} sin justificar · ${c.ausentesJustificadas} justificadas` : 'Nadie faltó')}
+        {stat('Llegaron tarde', c.tarde, Clock4, c.tarde ? 'warn' : 'neutral', q('TARDE'), 'Más allá de la tolerancia')}
+        {stat('Fichajes a revisar', toReview, ShieldAlert, toReview ? 'danger' : 'neutral', '/fichajes?vista=revisar', data.suspicious ? `${data.suspicious} con identidad o ubicación sospechosa` : 'Identidad, ubicación o datos dudosos')}
+      </div>
+      <div className="more-stats small">
+        {more.map(([l, v, to]) => (
+          <Link key={l} to={to} className={v ? '' : 'zero'}>{l} <strong>{v}</strong></Link>
+        ))}
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.65fr) minmax(280px, 1fr)', gap: 20, alignItems: 'start' }} className="dash-grid">
         <Card
-          title="Requieren atención"
+          title="Pendientes más urgentes"
           icon={<AlertTriangle size={18} color="var(--danger)" />}
           pad={false}
-          actions={<Link className="btn btn-sm btn-ghost" to="/incidencias?filtro=pendientes">Ver todas ({data.attentionTotal}) <ArrowRight size={14} /></Link>}
+          actions={
+            <div className="row-wrap">
+              <div className="pills" role="group" aria-label="Filtrar pendientes">
+                <button className={`pill ${!onlyMine ? 'on' : ''}`} aria-pressed={!onlyMine} onClick={() => setOnlyMine(false)}>Todos</button>
+                <button className={`pill ${onlyMine ? 'on' : ''}`} aria-pressed={onlyMine} onClick={() => setOnlyMine(true)}>Asignados a mí <span className="n">{data.mine}</span></button>
+              </div>
+              <Link className="btn btn-sm btn-ghost" to={onlyMine ? '/incidencias?filtro=mias' : '/incidencias?filtro=pendientes'}>Ver todas ({onlyMine ? data.mine : data.attentionTotal}) <ArrowRight size={14} /></Link>
+            </div>
+          }
         >
-          {data.attention.length === 0 ? (
-            <Empty title="Todo en orden" text="No hay incidencias pendientes." icon={<CheckCircle2 size={28} color="var(--ok)" />} />
+          {items.length === 0 ? (
+            <Empty title={onlyMine ? 'No tenés casos asignados' : 'Todo en orden'} text={onlyMine ? 'Al tomar una incidencia, aparece acá.' : 'No hay incidencias pendientes.'} icon={<CheckCircle2 size={28} color="var(--ok)" />} />
           ) : (
             <div className="alert-list">
-              {data.attention.map((a) => {
+              {items.slice(0, 8).map((a) => {
                 const ctx: { key: ActionKey; label: string } =
                   a.type === 'AUSENCIA' || a.type === 'TARDANZA' || a.type === 'CONTROL_NO_RESPONDIDO' || a.type === 'SALIDA_ANTICIPADA'
                     ? { key: 'JUSTIFICAR', label: 'Justificar' }
@@ -178,51 +176,33 @@ export function Dashboard() {
           )}
         </Card>
 
-        <Card title="Por sector" pad={false} actions={<span className="xs muted">presentes / programados</span>}>
-          <div className="table-wrap">
-            <table className="table">
-              <tbody>
-                {data.bySector.slice(0, 12).map((s) => (
-                  <tr key={s.id} className="clickable" onClick={() => nav(`/asistencia?sectorId=${s.id}`)}>
-                    <td>
-                      <div className="small strong">{s.name}</div>
-                      <div className="mini-bar" style={{ marginTop: 5 }}><div style={{ width: `${(s.presentes / Math.max(1, s.programados)) * 100}%` }} /></div>
-                    </td>
-                    <td className="mono small nowrap" style={{ textAlign: 'right' }}>{s.presentes} / {s.programados}</td>
-                    <td style={{ textAlign: 'right', width: 1 }} className="nowrap">
-                      {s.ausentes > 0 && <span className="badge danger" style={{ marginRight: 4 }}>{s.ausentes} aus.</span>}
-                      {s.alertas > 0 ? <span className="badge warn">{s.alertas} alerta{s.alertas > 1 ? 's' : ''}</span> : <span className="badge ok">OK</span>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        <Card title="Cobertura en riesgo" pad={false} actions={<Link className="btn btn-sm btn-ghost" to="/asistencia">Ver asistencia <ArrowRight size={14} /></Link>}>
+          {atRisk.length === 0 ? (
+            <Empty title="Todos los sectores cubiertos" text="No hay ausencias ni alertas abiertas." icon={<CheckCircle2 size={28} color="var(--ok)" />} />
+          ) : (
+            <div className="table-wrap">
+              <table className="table">
+                <caption className="sr-only">Sectores con ausencias o alertas: presentes sobre programados</caption>
+                <tbody>
+                  {atRisk.map((s) => (
+                    <tr key={s.id} className="clickable" {...rowLink(() => nav(`/asistencia?sectorId=${s.id}`), `Ver asistencia de ${s.name}`)}>
+                      <td>
+                        <div className="small strong">{s.name}</div>
+                        <div className="xs muted">{s.presentes} de {s.programados} presentes</div>
+                      </td>
+                      <td style={{ textAlign: 'right', width: 1 }} className="nowrap">
+                        {s.ausentes > 0 && <span className="badge danger" style={{ marginRight: 4 }}>{s.ausentes} {s.ausentes === 1 ? 'ausente' : 'ausentes'}</span>}
+                        {s.alertas > 0 && <span className="badge warn">{s.alertas} {s.alertas === 1 ? 'alerta' : 'alertas'}</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div className="card-foot xs muted">Se muestran solo los sectores con faltantes o alertas.</div>
         </Card>
       </div>
-
-      <Card
-        title="Asistencia en tiempo real"
-        pad={false}
-        actions={
-          <div className="row-wrap">
-            <div className="pills">
-              {[
-                ['CON_ALERTA', 'Con alerta'],
-                ['PRESENTES', 'Presentes'],
-                ['AUSENTE', 'Ausentes'],
-                ['TARDE', 'Tarde'],
-                ['', 'Todos'],
-              ].map(([k, l]) => (
-                <button key={k} className={`pill ${liveFilter === k ? 'on' : ''}`} onClick={() => setLiveFilter(k)}>{l}</button>
-              ))}
-            </div>
-            <Link className="btn btn-sm btn-ghost" to={`/asistencia${liveFilter ? `?estado=${liveFilter}` : ''}`}>Ver todo ({live.data?.total ?? 0}) <ArrowRight size={14} /></Link>
-          </div>
-        }
-      >
-        {live.isLoading ? <Loading /> : <LiveTable rows={live.data?.rows ?? []} compact />}
-      </Card>
 
       {action && (
         <IncidentActionModal

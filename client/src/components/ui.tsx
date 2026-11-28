@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { cloneElement, isValidElement, useEffect, useId, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Inbox, Search, X } from 'lucide-react';
 import { initials } from '../lib/format';
@@ -41,9 +41,20 @@ export function SimBadge() {
   );
 }
 
+/** Texto oscuro sobre fondos claros y blanco sobre oscuros, para que las iniciales siempre se lean. */
+function inkFor(bg: string) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(bg.trim());
+  if (!m) return '#fff';
+  const n = parseInt(m[1], 16);
+  const lin = (c: number) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  const L = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  return (1.05) / (L + 0.05) >= 4.5 ? '#fff' : '#0f172a';
+}
+
 export function Avatar({ name, color, size }: { name: string; color?: string; size?: 'sm' | 'lg' }) {
+  const bg = color ?? '#475569';
   return (
-    <span className={`avatar ${size ?? ''}`} style={{ background: color ?? '#64748b' }} aria-hidden>
+    <span className={`avatar ${size ?? ''}`} style={{ background: bg, color: inkFor(bg) }} aria-hidden>
       {initials(name)}
     </span>
   );
@@ -124,9 +135,9 @@ export function SearchInput({ value, onChange, placeholder = 'Buscar por nombre 
   );
 }
 
-export function Select({ value, onChange, options, placeholder, label, style }: { value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; placeholder?: string; label?: string; style?: React.CSSProperties }) {
+export function Select({ value, onChange, options, placeholder, label, style, id, 'aria-describedby': describedBy }: { value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; placeholder?: string; label?: string; style?: React.CSSProperties; id?: string; 'aria-describedby'?: string }) {
   return (
-    <select className="select" value={value} onChange={(e) => onChange(e.target.value)} aria-label={label ?? placeholder} style={style}>
+    <select className="select" id={id} aria-describedby={describedBy} value={value} onChange={(e) => onChange(e.target.value)} aria-label={id ? undefined : label ?? placeholder} style={style}>
       {placeholder !== undefined && <option value="">{placeholder}</option>}
       {options.map((o) => (
         <option key={o.value} value={o.value}>
@@ -138,20 +149,39 @@ export function Select({ value, onChange, options, placeholder, label, style }: 
 }
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  const auto = useId();
+  const el = isValidElement(children) ? (children as ReactElement<{ id?: string; 'aria-describedby'?: string }>) : null;
+  const child = el && (el.type === Select || (typeof el.type === 'string' && ['input', 'select', 'textarea'].includes(el.type))) ? el : null;
+  const id = child?.props.id ?? `f${auto}`;
+  const hintId = hint ? `${id}-hint` : undefined;
   return (
     <div className="field">
-      <label>{label}</label>
-      {children}
-      {hint && <span className="hint">{hint}</span>}
+      <label htmlFor={child ? id : undefined}>{label}</label>
+      {child ? cloneElement(child, { id, 'aria-describedby': child.props['aria-describedby'] ?? hintId }) : children}
+      {hint && <span className="hint" id={hintId}>{hint}</span>}
     </div>
   );
 }
 
+/** Props para que una fila clicable de tabla también se abra con teclado (Enter o Espacio). */
+export function rowLink(open: () => void, label?: string) {
+  return {
+    tabIndex: 0,
+    'aria-label': label,
+    onClick: open,
+    onKeyDown: (e: ReactKeyboardEvent) => {
+      if (e.target !== e.currentTarget) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+    },
+  };
+}
+
 export function Modal({ title, subtitle, onClose, children, footer, width }: { title: string; subtitle?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number }) {
-  useEsc(onClose);
+  const ref = useRef<HTMLDivElement>(null);
+  useLayer(ref, onClose);
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={title} style={width ? { width: `min(${width}px, calc(100vw - 32px))` } : undefined}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={ref} style={width ? { width: `min(${width}px, calc(100vw - 32px))` } : undefined}>
         <div className="modal-head">
           <div style={{ flex: 1 }}>
             <h2>{title}</h2>
@@ -169,9 +199,8 @@ export function Modal({ title, subtitle, onClose, children, footer, width }: { t
 }
 
 export function Drawer({ onClose, head, children, foot }: { onClose: () => void; head: ReactNode; children: ReactNode; foot?: ReactNode }) {
-  useEsc(onClose);
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => ref.current?.focus(), []);
+  useLayer(ref, onClose);
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <aside className="drawer" role="dialog" aria-modal="true" tabIndex={-1} ref={ref}>
@@ -188,17 +217,50 @@ export function Drawer({ onClose, head, children, foot }: { onClose: () => void;
   );
 }
 
-function useEsc(fn: () => void) {
+// Pila de capas abiertas (paneles y modales). Escape y Tab solo actúan sobre la de arriba.
+const layers: { el: HTMLElement | null; close: () => void }[] = [];
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('keydown', (e) => {
+    const layer = layers[layers.length - 1];
+    if (!layer?.el) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      layer.close();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const items: HTMLElement[] = Array.from(layer.el.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((x: HTMLElement) => x.offsetParent !== null);
+    if (!items.length) { e.preventDefault(); layer.el.focus(); return; }
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = document.activeElement as HTMLElement | null;
+    if (!layer.el.contains(active)) { e.preventDefault(); first.focus(); }
+    else if (e.shiftKey && (active === first || active === layer.el)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
+  });
+}
+
+function useLayer(ref: React.RefObject<HTMLElement>, onClose: () => void) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
-    const h = (e: KeyboardEvent) => e.key === 'Escape' && fn();
-    window.addEventListener('keydown', h);
-    return () => window.removeEventListener('keydown', h);
-  }, [fn]);
+    const opener = document.activeElement as HTMLElement | null;
+    const entry = { el: ref.current, close: () => closeRef.current() };
+    layers.push(entry);
+    ref.current?.focus();
+    return () => {
+      const i = layers.indexOf(entry);
+      if (i >= 0) layers.splice(i, 1);
+      if (opener && document.contains(opener)) opener.focus();
+    };
+  }, [ref]);
 }
 
 export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { key: T; label: string; count?: number }[]; value: T; onChange: (v: T) => void }) {
   return (
-    <div className="tabs" role="tablist">
+    <div className="tabs" role="tablist" onScroll={(e) => markTabScroll(e.currentTarget)} ref={(el) => el && markTabScroll(el)}>
       {tabs.map((t) => (
         <button key={t.key} role="tab" aria-selected={value === t.key} className={value === t.key ? 'on' : ''} onClick={() => onChange(t.key)}>
           {t.label}
@@ -207,6 +269,11 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { key:
       ))}
     </div>
   );
+}
+
+function markTabScroll(el: HTMLElement) {
+  el.classList.toggle('more-right', el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+  el.classList.toggle('more-left', el.scrollLeft > 2);
 }
 
 export function Switch({ checked, onChange, disabled, label }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; label?: string }) {

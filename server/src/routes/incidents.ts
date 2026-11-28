@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { IncidentStatus, IncidentType, Prisma, Severity } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../db';
+import { employeeIdsMatching } from '../lib/search';
 import { ah, forbidden, HttpError, notFound, str } from '../lib/http';
 import { incidentCode, incidentStatusLabel, incidentTypeLabel } from '../lib/labels';
 import { empName } from '../lib/serialize';
@@ -26,8 +27,13 @@ const FILTERS: Record<string, Prisma.AttendanceIncidentWhereInput> = {
   incorrectos: { type: { in: INCORRECT_TYPES } },
   sospechosas: { type: { in: SUSPICIOUS_TYPES } },
   justificadas: { status: 'JUSTIFICADA' },
-  resueltas: { status: { in: ['RESUELTA', 'CERRADA', 'APROBADA', 'RECHAZADA'] } },
+  resueltas: { status: { in: ['RESUELTA', 'CERRADA', 'APROBADA', 'RECHAZADA', 'JUSTIFICADA'] } },
 };
+const filtersFor = (u: AuthUser): Record<string, Prisma.AttendanceIncidentWhereInput> => ({
+  ...FILTERS,
+  mias: { status: { in: OPEN_STATUSES }, assignedToId: u.id },
+  sinAsignar: { status: { in: OPEN_STATUSES }, assignedToId: null },
+});
 
 function scopeWhere(u: AuthUser): Prisma.AttendanceIncidentWhereInput {
   return { companyId: u.companyId, employee: employeeScope(u) };
@@ -40,7 +46,8 @@ incidentsRouter.get(
     const u = me(req);
     const q = req.query as Record<string, unknown>;
     const filtro = str(q.filtro) ?? 'pendientes';
-    const where: Prisma.AttendanceIncidentWhereInput = { ...scopeWhere(u), ...(FILTERS[filtro] ?? {}) };
+    const filters = filtersFor(u);
+    const where: Prisma.AttendanceIncidentWhereInput = { ...scopeWhere(u), ...(filters[filtro] ?? {}) };
     const and: Prisma.AttendanceIncidentWhereInput[] = [];
     if (str(q.type)) and.push({ type: str(q.type) as IncidentType });
     if (str(q.status)) and.push({ status: str(q.status) as IncidentStatus });
@@ -58,9 +65,7 @@ incidentsRouter.get(
       const num = Number(qq.replace(/\D/g, ''));
       and.push({
         OR: [
-          { employee: { firstName: { contains: qq, mode: 'insensitive' } } },
-          { employee: { lastName: { contains: qq, mode: 'insensitive' } } },
-          { employee: { legajo: { contains: qq, mode: 'insensitive' } } },
+          { employeeId: { in: await employeeIdsMatching(u.companyId, qq) } },
           { title: { contains: qq, mode: 'insensitive' } },
           ...(num ? [{ number: num }] : []),
         ],
@@ -75,7 +80,7 @@ incidentsRouter.get(
         orderBy: [{ occurredAt: 'desc' }],
         take: 300,
       }),
-      Promise.all(Object.entries(FILTERS).map(async ([k, f]) => [k, await prisma.attendanceIncident.count({ where: { ...scopeWhere(u), ...f } })] as const)),
+      Promise.all(Object.entries(filters).map(async ([k, f]) => [k, await prisma.attendanceIncident.count({ where: { ...scopeWhere(u), ...f } })] as const)),
     ]);
     const rank = { URGENTE: 4, ALTA: 3, ATENCION: 2, INFORMATIVA: 1 };
     const sorted = rows.sort((a, b) => {
@@ -250,12 +255,15 @@ incidentsRouter.post(
         where: { id: inc.id },
         data: {
           ...(to ? { status: to } : {}),
-          ...(body.action === 'EN_REVISION' || body.action === 'REABRIR' ? { assignedToId: u.id } : {}),
+          // Quien actúa sobre un caso sin responsable pasa a ser su responsable.
+          ...(body.action === 'EN_REVISION' || body.action === 'REABRIR' || !inc.assignedToId ? { assignedToId: u.id } : {}),
           ...(body.action === 'ESCALAR' ? { escalated: true, status: 'EN_REVISION' } : {}),
           ...(closing ? { resolvedAt: new Date(), resolution: body.note || actionLabel[body.action] } : {}),
           ...(body.action === 'REABRIR' ? { resolvedAt: null, resolution: null } : {}),
         },
       });
+      // Un caso cerrado ya no necesita atención: sus avisos se marcan como leídos para todos.
+      if (closing) await tx.notification.updateMany({ where: { incidentId: inc.id, readAt: null }, data: { readAt: new Date() } });
       const prefix = body.action === 'DESCARTAR' ? 'Descartada' : actionLabel[body.action];
       await tx.incidentActivity.create({
         data: {

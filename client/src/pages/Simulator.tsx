@@ -6,7 +6,7 @@ import { api } from '../lib/api';
 import { useAction, useMeta, useToast } from '../lib/app';
 import { useAuth } from '../lib/auth';
 import { channel, delivery } from '../lib/labels';
-import { Badge, Card, Field, PageHead, Select, Severity } from '../components/ui';
+import { Badge, Card, Field, Modal, PageHead, Select, Severity } from '../components/ui';
 import { useDrawers } from '../components/GlobalDrawers';
 
 interface Result {
@@ -42,7 +42,8 @@ export function Simulator() {
   const [results, setResults] = useState<Result[]>([]);
   const [running, setRunning] = useState('');
   const cands = useQuery({ queryKey: ['demo', 'candidates'], queryFn: () => api.get<{ id: string; name: string; sector: string; status: string }[]>('/demo/candidates') });
-  const reset = useAction(() => api.post<{ incidents?: number }>('/demo/reset'), { success: 'Datos de demostración reiniciados en relación con la hora actual', onDone: () => setResults([]) });
+  const [confirmReset, setConfirmReset] = useState(false);
+  const reset = useAction(() => api.post<{ incidents?: number }>('/demo/reset'), { success: 'Datos de demostración reiniciados en relación con la hora actual', onDone: () => { setResults([]); setConfirmReset(false); } });
 
   const run = async (key: string) => {
     setRunning(key);
@@ -69,7 +70,7 @@ export function Simulator() {
       <PageHead
         title="Simulador de escenarios"
         subtitle="Herramienta de demostración. Genera situaciones reales en el sistema para mostrar cómo se detectan, se avisan y se resuelven."
-        actions={<button className="btn" disabled={reset.isPending} onClick={() => reset.mutate(undefined)}><RotateCcw size={16} /> {reset.isPending ? 'Reiniciando…' : 'Reiniciar datos de demo'}</button>}
+        actions={<button className="btn" disabled={reset.isPending} onClick={() => setConfirmReset(true)}><RotateCcw size={16} /> {reset.isPending ? 'Reiniciando…' : 'Reiniciar datos de demo'}</button>}
       />
       <div className="demo-banner"><FlaskConical size={16} /> Todo lo generado acá queda marcado como “Simulado”. No se envían mensajes reales: push, email y WhatsApp se registran como simulados.</div>
 
@@ -150,6 +151,16 @@ export function Simulator() {
             })}
           </div>
         </Card>
+      )}
+      {confirmReset && (
+        <Modal
+          title="¿Reiniciar los datos de demostración?"
+          subtitle="Se borran los casos, fichajes y acciones registradas y se vuelve a generar la jornada desde la hora actual."
+          onClose={() => setConfirmReset(false)}
+          footer={<><button className="btn" onClick={() => setConfirmReset(false)}>Cancelar</button><button className="btn btn-danger" disabled={reset.isPending} onClick={() => reset.mutate(undefined)}>{reset.isPending ? 'Reiniciando…' : 'Sí, reiniciar'}</button></>}
+        >
+          <div className="callout warn small"><div>Todas las personas conectadas a la demo vuelven a la pantalla de ingreso.</div></div>
+        </Modal>
       )}
     </div>
   );

@@ -7,7 +7,7 @@ import { useAction, useMeta, useScope } from '../lib/app';
 import { useAuth } from '../lib/auth';
 import { dateTime } from '../lib/format';
 import { incidentStatus, incidentType, OPEN_INCIDENT } from '../lib/labels';
-import { Card, Empty, Field, Loading, Modal, PageHead, Person, SearchInput, Select, Severity, SimBadge, StatusBadge, Tabs } from '../components/ui';
+import { Card, Empty, Field, Loading, Modal, PageHead, Person, SearchInput, Select, Severity, SimBadge, StatusBadge, Tabs, rowLink } from '../components/ui';
 import { useDrawers } from '../components/GlobalDrawers';
 
 interface Row {
@@ -15,10 +15,9 @@ interface Row {
   assignedTo: { name: string } | null; employee: { id: string; name: string; legajo: string; avatarColor: string }; sector: string; site: string;
 }
 
-const TABS = [
-  ['pendientes', 'Pendientes'], ['urgentes', 'Urgentes'], ['nuevas', 'Nuevas'], ['ausencias', 'Ausencias'], ['incorrectos', 'Fichajes incorrectos'],
-  ['sospechosas', 'Sospechosas'], ['justificadas', 'Justificadas'], ['resueltas', 'Resueltas'], ['todas', 'Todas'],
-] as const;
+// Pestañas solo por estado o responsable; el tipo se elige con el filtro "Tipo".
+const TABS: [string, string][] = [['pendientes', 'Pendientes'], ['mias', 'Mías'], ['sinAsignar', 'Sin asignar'], ['urgentes', 'Urgentes'], ['resueltas', 'Cerradas'], ['todas', 'Todas']];
+const LEGACY: Record<string, string> = { nuevas: 'Nuevas', ausencias: 'Ausencias', incorrectos: 'Fichajes incorrectos', sospechosas: 'Sospechosas', justificadas: 'Justificadas' };
 
 export function NewIncidentModal({ onClose, employeeId }: { onClose: () => void; employeeId?: string }) {
   const [emp, setEmp] = useState(employeeId ?? '');
@@ -91,17 +90,21 @@ export function Incidents() {
     <div>
       <PageHead
         title="Incidencias"
-        subtitle="Centro de resolución: las más importantes aparecen primero. Toda acción queda registrada."
+        subtitle="Lo que requiere una decisión, con lo más urgente primero. Toda acción queda registrada."
         actions={can('incidents.manage') && <button className="btn btn-primary" onClick={() => setCreating(true)}><Plus size={16} /> Registrar incidencia</button>}
       />
       <Card pad={false}>
         <div style={{ padding: '0 12px' }}>
-          <Tabs tabs={TABS.map(([key, label]) => ({ key, label, count: data?.counts[key] }))} value={filtro as (typeof TABS)[number][0]} onChange={setFiltro} />
+          <Tabs
+            tabs={[...TABS, ...(LEGACY[filtro] ? [[filtro, LEGACY[filtro]] as [string, string]] : [])].map(([key, label]) => ({ key, label, count: key === 'todas' || key === 'resueltas' ? undefined : data?.counts[key] }))}
+            value={filtro}
+            onChange={setFiltro}
+          />
         </div>
         <div className="filters" style={{ padding: 12, borderBottom: '1px solid var(--border)' }}>
           <SearchInput value={q} onChange={setQ} placeholder="Buscar por empleado, legajo o número" />
-          <Select value={type} onChange={setType} placeholder="Todos los tipos" options={Object.entries(incidentType).map(([value, label]) => ({ value, label }))} />
-          <Select value={sectorId} onChange={setSectorId} placeholder="Todos los sectores" options={(meta?.sectors ?? []).map((s) => ({ value: s.id, label: s.name }))} />
+          <Select label="Tipo" value={type} onChange={setType} placeholder="Todos los tipos" options={Object.entries(incidentType).map(([value, label]) => ({ value, label }))} />
+          <Select label="Sector" value={sectorId} onChange={setSectorId} placeholder="Todos los sectores" options={(meta?.sectors ?? []).map((s) => ({ value: s.id, label: s.name }))} />
         </div>
         {isLoading ? (
           <Loading />
@@ -109,7 +112,7 @@ export function Incidents() {
           <Empty title="No hay incidencias en esta bandeja" text="Cuando el sistema detecte una situación, aparecerá aquí." />
         ) : (
           <div className="table-wrap">
-            <table className="table">
+            <table className="table stack">
               <thead>
                 <tr>
                   <th>Incidencia</th>
@@ -126,21 +129,21 @@ export function Incidents() {
                 {data.rows.map((r) => {
                   const open = OPEN_INCIDENT.includes(r.status);
                   return (
-                    <tr key={r.id} className={`clickable ${open && r.severity === 'URGENTE' ? 'row-urgent' : open && r.severity === 'ALTA' ? 'row-high' : ''}`} onClick={() => openIncident(r.id)}>
-                      <td style={{ maxWidth: 360 }}>
+                    <tr key={r.id} className={`clickable ${open && r.severity === 'URGENTE' ? 'row-urgent' : open && r.severity === 'ALTA' ? 'row-high' : ''}`} {...rowLink(() => openIncident(r.id))}>
+                      <td className="primary" style={{ maxWidth: 360 }}>
                         <div className="row" style={{ gap: 6 }}>
                           <span className="strong">{incidentType[r.type]}</span>
                           {r.isSimulated && <SimBadge />}
                         </div>
                         <div className="xs muted truncate">{r.code} · {r.description}</div>
                       </td>
-                      <td><Person id={r.employee.id} name={r.employee.name} color={r.employee.avatarColor} meta={`Legajo ${r.employee.legajo}`} /></td>
+                      <td className="primary first"><Person id={r.employee.id} name={r.employee.name} color={r.employee.avatarColor} meta={`Legajo ${r.employee.legajo}`} /></td>
                       <td className="small hide-sm">{r.sector}<div className="xs muted">{r.site}</div></td>
-                      <td className="small nowrap">{dateTime(r.occurredAt)}</td>
+                      <td className="small nowrap opt">{dateTime(r.occurredAt)}</td>
                       <td><Severity value={r.severity} /></td>
                       <td><StatusBadge map={incidentStatus} value={r.status} /></td>
                       <td className="small hide-sm">{r.assignedTo?.name ?? <span className="muted">Sin asignar</span>}</td>
-                      <td className="actions">
+                      <td className="actions end">
                         <button className={`btn btn-sm ${open ? 'btn-primary' : ''}`} onClick={(e) => { e.stopPropagation(); openIncident(r.id); }}>{open ? 'Revisar' : 'Ver'}</button>
                       </td>
                     </tr>

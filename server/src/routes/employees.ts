@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { EmployeeType, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../db';
+import { employeeIdsMatching } from '../lib/search';
 import { ah, HttpError, notFound, str } from '../lib/http';
 import { incidentCode, incidentTypeLabel, requestTypeLabel } from '../lib/labels';
 import { empName } from '../lib/serialize';
@@ -29,15 +30,7 @@ employeesRouter.get(
     if (str(q.shiftId)) and.push({ usualShiftId: str(q.shiftId) });
     const qq = str(q.q);
     if (qq)
-      and.push({
-        OR: [
-          { firstName: { contains: qq, mode: 'insensitive' } },
-          { lastName: { contains: qq, mode: 'insensitive' } },
-          { legajo: { contains: qq, mode: 'insensitive' } },
-          { dni: { contains: qq } },
-          { position: { contains: qq, mode: 'insensitive' } },
-        ],
-      });
+      and.push({ id: { in: await employeeIdsMatching(u.companyId, qq) } });
     if (and.length) where.AND = and;
     const employees = await prisma.employee.findMany({
       where,

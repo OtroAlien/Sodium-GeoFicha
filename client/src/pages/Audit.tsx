@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
 import { dateTime } from '../lib/format';
-import { Card, Empty, Loading, PageHead, SearchInput, Select } from '../components/ui';
+import { Card, Empty, Loading, PageHead, SearchInput, Select, rowLink } from '../components/ui';
 
 interface Log { id: string; action: string; entity: string; entityId: string | null; summary: string; before: unknown; after: unknown; ip: string | null; createdAt: string; user: { name: string; role: { name: string } } | null }
 
@@ -35,7 +35,7 @@ export function Audit() {
       <Card pad={false}>
         <div className="filters" style={{ padding: 12, borderBottom: '1px solid var(--border)' }}>
           <SearchInput value={q} onChange={setQ} placeholder="Buscar en la descripción" />
-          <Select value={action} onChange={setAction} options={GROUPS.map(([value, label]) => ({ value, label }))} />
+          <Select label="Tipo de acción" value={action} onChange={setAction} options={GROUPS.map(([value, label]) => ({ value, label }))} />
         </div>
         {isLoading ? <Loading /> : !data?.length ? <Empty title="Sin registros" /> : (
           <div className="table-wrap">
@@ -43,7 +43,7 @@ export function Audit() {
               <thead><tr><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Detalle</th></tr></thead>
               <tbody>
                 {data.map((l) => (
-                  <tr key={l.id} className="clickable" onClick={() => setOpen(open === l.id ? null : l.id)}>
+                  <tr key={l.id} className="clickable" {...rowLink(() => setOpen(open === l.id ? null : l.id))}>
                     <td className="nowrap small">{dateTime(l.createdAt)}</td>
                     <td className="small">{l.user ? <><span className="strong">{l.user.name}</span><div className="xs muted">{l.user.role.name}</div></> : <span className="muted">Sistema</span>}</td>
                     <td className="small"><span className="mono xs">{l.action}</span><div className="xs muted">{l.entity}</div></td>

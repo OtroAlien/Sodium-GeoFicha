@@ -7,7 +7,7 @@ import { useAuth } from '../lib/auth';
 import { dateTime, todayIso, workDay } from '../lib/format';
 import { incidentType, requestStatus, requestType } from '../lib/labels';
 import { Card, Empty, Field, Loading, Modal, PageHead, Person, Select, StatusBadge, Tabs } from '../components/ui';
-import { useDrawers } from '../components/GlobalDrawers';
+import { Attachment, useDrawers } from '../components/GlobalDrawers';
 
 interface Req {
   id: string; type: string; status: string; reason: string; startDate: string; endDate: string; createdAt: string; reviewComment: string | null; reviewedAt: string | null;
@@ -24,6 +24,7 @@ export function Requests() {
   const [type, setType] = useState('');
   const [reviewing, setReviewing] = useState<Req | null>(null);
   const [creating, setCreating] = useState(false);
+  const [viewing, setViewing] = useState<Req | null>(null);
   const params = { status: tab, type };
   const { data, isLoading } = useQuery({ queryKey: ['requests', params], queryFn: () => api.get<{ rows: Req[]; counts: Record<string, number> }>('/requests', params) });
   const c = data?.counts ?? {};
@@ -63,12 +64,12 @@ export function Requests() {
                     <td><Person id={r.employee.id} name={r.employee.name} color={r.employee.avatarColor} meta={r.employee.sector} /></td>
                     <td>
                       <span className="strong">{requestType[r.type]}</span>
-                      {r.incident && <div><a href="#" className="xs" onClick={(e) => { e.preventDefault(); openIncident(r.incident!.id); }}>Por {incidentType[r.incident.type]?.toLowerCase()}</a></div>}
+                      {r.incident && <div><button type="button" className="link-btn xs" onClick={() => openIncident(r.incident!.id)}>Por {incidentType[r.incident.type]?.toLowerCase()}</button></div>}
                     </td>
                     <td className="small nowrap">{workDay(r.startDate, 'dd/MM')}{r.endDate.slice(0, 10) !== r.startDate.slice(0, 10) && ` al ${workDay(r.endDate, 'dd/MM')}`}<div className="xs muted">enviada {dateTime(r.createdAt)}</div></td>
                     <td className="small" style={{ maxWidth: 340 }}>
                       {r.reason}
-                      {r.evidence && <div className="xs muted row" style={{ gap: 4 }}><Paperclip size={12} /> Adjunto (certificado)</div>}
+                      {r.evidence && <button type="button" className="link-btn xs row" style={{ gap: 4 }} onClick={() => setViewing(r)}><Paperclip size={12} /> Ver certificado adjunto</button>}
                       {r.reviewComment && <div className="xs muted">{r.reviewer?.name}: {r.reviewComment}</div>}
                     </td>
                     <td><StatusBadge map={requestStatus} value={r.status} /></td>
@@ -82,6 +83,11 @@ export function Requests() {
           </div>
         )}
       </Card>
+      {viewing?.evidence && (
+        <Modal title="Certificado adjunto" subtitle={`${viewing.employee.name} · ${requestType[viewing.type]}`} onClose={() => setViewing(null)} width={560}>
+          <div className="attachment-full"><img src={`/api/evidence/${viewing.evidence.id}`} alt={`Certificado de ${viewing.employee.name}`} /></div>
+        </Modal>
+      )}
       {reviewing && <ReviewModal r={reviewing} supervisor={isSup} onClose={() => setReviewing(null)} />}
       {creating && <NewLeaveModal onClose={() => setCreating(false)} />}
     </div>
@@ -108,6 +114,11 @@ function ReviewModal({ r, supervisor, onClose }: { r: Req; supervisor: boolean; 
       }
     >
       <div className="callout info" style={{ marginBottom: 12 }}><div>{r.reason}</div></div>
+      {r.evidence ? (
+        <div style={{ marginBottom: 12 }}><Attachment id={r.evidence.id} title="Certificado adjunto" employee={r.employee.name} /></div>
+      ) : (
+        <p className="small muted">El empleado no adjuntó documentación.</p>
+      )}
       {r.incident && <p className="small">Esta solicitud justifica una incidencia de {incidentType[r.incident.type]?.toLowerCase()}. Si la aprobás, la incidencia queda como justificada.</p>}
       {blocked && <div className="callout warn" style={{ marginBottom: 12 }}><div>Las licencias y vacaciones las aprueba Recursos Humanos.</div></div>}
       <Field label="Comentario para el empleado" hint="Obligatorio si rechazás o pedís más información."><textarea className="textarea" value={comment} onChange={(e) => setComment(e.target.value)} /></Field>
@@ -127,8 +138,8 @@ function NewLeaveModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Registrar licencia" subtitle="Se registra aprobada. Los turnos del período dejan de contar como ausencia." onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancelar</button><button className="btn btn-primary" disabled={!emp || reason.length < 3 || end < start || m.isPending} onClick={() => m.mutate(undefined)}>Registrar</button></>}>
       <Field label="Empleado">
-        <input className="input" placeholder="Buscar por nombre o legajo" value={q} onChange={(e) => setQ(e.target.value)} />
-        <select className="select" size={5} value={emp} onChange={(e) => setEmp(e.target.value)} style={{ height: 'auto' }}>
+        <input className="input" aria-label="Buscar empleado" placeholder="Buscar por nombre o legajo" value={q} onChange={(e) => setQ(e.target.value)} />
+        <select className="select" aria-label="Empleado" size={5} value={emp} onChange={(e) => setEmp(e.target.value)} style={{ height: 'auto' }}>
           {(emps.data?.rows ?? []).slice(0, 30).map((e) => <option key={e.id} value={e.id}>{e.name} · {e.legajo} · {e.sector}</option>)}
         </select>
       </Field>

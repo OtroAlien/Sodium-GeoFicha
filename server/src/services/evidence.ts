@@ -43,3 +43,24 @@ export function placeholderSvg(name: string, color: string, label: string, flagg
   <text x="160" y="373" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="13" fill="#fff">${label}</text>
 </svg>`;
 }
+
+/** Certificado simulado (la demo no guarda documentos reales). */
+export function placeholderDocumentSvg(name: string, reason: string, issued: string) {
+  const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+  const lines = esc(reason).match(/.{1,46}(\s|$)/g)?.slice(0, 4) ?? [];
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="560" viewBox="0 0 420 560">
+  <rect width="420" height="560" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="3"/>
+  <rect x="0" y="0" width="420" height="70" rx="10" fill="#e0ecff"/>
+  <text x="30" y="44" font-family="Inter,Arial,sans-serif" font-size="20" font-weight="700" fill="#1e3a8a">Certificado médico</text>
+  <text x="30" y="110" font-family="Inter,Arial,sans-serif" font-size="14" fill="#475569">Paciente</text>
+  <text x="30" y="134" font-family="Inter,Arial,sans-serif" font-size="18" font-weight="600" fill="#0f172a">${esc(name)}</text>
+  <text x="30" y="176" font-family="Inter,Arial,sans-serif" font-size="14" fill="#475569">Fecha de emisión</text>
+  <text x="30" y="200" font-family="Inter,Arial,sans-serif" font-size="16" fill="#0f172a">${esc(issued)}</text>
+  <text x="30" y="242" font-family="Inter,Arial,sans-serif" font-size="14" fill="#475569">Indicación</text>
+  ${lines.map((l, i) => `<text x="30" y="${268 + i * 24}" font-family="Inter,Arial,sans-serif" font-size="15" fill="#0f172a">${l.trim()}</text>`).join('')}
+  <line x1="230" y1="440" x2="390" y2="440" stroke="#94a3b8"/>
+  <text x="310" y="460" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" fill="#64748b">Firma y sello</text>
+  <rect x="16" y="500" width="388" height="40" rx="8" fill="#0f172a" opacity="0.85"/>
+  <text x="210" y="526" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="14" fill="#fff">SIMULACIÓN · documento de demostración</text>
+</svg>`;
+}

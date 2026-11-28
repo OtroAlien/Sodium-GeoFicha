@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { DateTime } from 'luxon';
 import { ChevronLeft, ChevronRight, Pencil, Plus, UserPlus } from 'lucide-react';
@@ -27,12 +27,18 @@ const WD = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 export function Shifts() {
   const { data: meta } = useMeta();
   const scope = useScope();
-  const { can } = useAuth();
+  const { can, session } = useAuth();
+  const narrow = useNarrow();
   const [view, setView] = useState<View>('semana');
   const [anchor, setAnchor] = useState<DateTime>(DateTime.now().setZone(TZ).startOf('day'));
   const sectors = (meta?.sectors ?? []).filter((s) => !scope.siteId || s.siteId === scope.siteId);
-  const [sectorId, setSectorId] = useState(scope.sectorId);
-  const effSector = sectorId || sectors[0]?.id || '';
+  // Abre en el último sector elegido; si no hay, en el sector propio (supervisores) o el primero del sitio principal.
+  const [sectorId, setSectorIdRaw] = useState(() => scope.sectorId || readLocal('gf.turnos.sector'));
+  const setSectorId = (v: string) => { setSectorIdRaw(v); writeLocal('gf.turnos.sector', v); };
+  const mainSite = meta?.sites.slice().sort((a, b) => sectors.filter((x) => x.siteId === b.id).length - sectors.filter((x) => x.siteId === a.id).length)[0];
+  const fallback = sectors.find((s) => session?.user.sectorIds?.includes(s.id)) ?? sectors.find((s) => s.siteId === mainSite?.id) ?? sectors[0];
+  const effSector = (sectors.some((s) => s.id === sectorId) ? sectorId : '') || fallback?.id || '';
+  const [pickDay, setPickDay] = useState<string | null>(null);
   const [covering, setCovering] = useState<Asg | null>(null);
 
   const range = useMemo(() => {
@@ -79,7 +85,7 @@ export function Shifts() {
               </div>
               <strong>{title.charAt(0).toUpperCase() + title.slice(1)}</strong>
               <div className="spacer" />
-              <Select value={view === 'mes' ? sectorId : effSector} onChange={setSectorId} placeholder={view === 'mes' ? 'Todos los sectores' : undefined} options={sectors.map((s) => ({ value: s.id, label: s.name }))} />
+              <Select label="Sector" value={view === 'mes' ? sectorId : effSector} onChange={setSectorId} placeholder={view === 'mes' ? 'Todos los sectores' : undefined} options={sectors.map((s) => ({ value: s.id, label: s.name }))} />
             </div>
             {uncovered.length > 0 && (
               <div style={{ padding: '12px 12px 0' }}>
@@ -92,7 +98,9 @@ export function Shifts() {
               </div>
             )}
             <div style={{ padding: 12 }}>
-              {sched.isLoading ? <Loading /> : view === 'semana' ? (
+              {sched.isLoading ? <Loading /> : view === 'semana' && narrow ? (
+                <MobileWeek rows={rows} from={range.from} today={today} day={pickDay} onDay={setPickDay} holiday={holiday} onCover={can('shifts.manage') ? setCovering : undefined} />
+              ) : view === 'semana' ? (
                 <WeekGrid rows={rows} from={range.from} today={today} holiday={holiday} onCover={can('shifts.manage') ? setCovering : undefined} />
               ) : view === 'dia' ? (
                 <DayList rows={rows} onCover={can('shifts.manage') ? setCovering : undefined} />
@@ -100,16 +108,66 @@ export function Shifts() {
                 <MonthGrid rows={rows} from={range.from} to={range.to} month={anchor.month} today={today} holiday={holiday} onPick={(d) => { setAnchor(d); setView('dia'); }} />
               )}
             </div>
-            <div className="legend" style={{ padding: '0 12px 14px' }}>
-              {(meta?.shifts ?? []).map((s) => <span key={s.id}><i style={{ background: s.color }} />{s.name}</span>)}
-              <span><i style={{ background: '#fef2f2', border: '1px dashed #fca5a5' }} />Sin cubrir</span>
-            </div>
+            <details className="legend-box">
+              <summary>Referencias de colores ({(meta?.shifts ?? []).length} tipos de turno)</summary>
+              <div className="legend" style={{ paddingTop: 8 }}>
+                {(meta?.shifts ?? []).map((s) => <span key={s.id}><i style={{ background: s.color }} />{s.name}</span>)}
+                <span><i style={{ background: '#fef2f2', border: '1px dashed #fca5a5' }} />Sin cubrir</span>
+              </div>
+            </details>
           </>
         )}
       </Card>
       {covering && <CoverModal a={covering} onClose={() => setCovering(null)} />}
     </div>
   );
+}
+
+function readLocal(k: string) { try { return localStorage.getItem(k) ?? ''; } catch { return ''; } }
+function writeLocal(k: string, v: string) { try { localStorage.setItem(k, v); } catch { /* sin almacenamiento */ } }
+
+function useNarrow(px = 720) {
+  const q = `(max-width: ${px}px)`;
+  const [m, setM] = useState(() => typeof window !== 'undefined' && window.matchMedia(q).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(q);
+    const h = () => setM(mq.matches);
+    mq.addEventListener('change', h);
+    return () => mq.removeEventListener('change', h);
+  }, [q]);
+  return m;
+}
+
+/** En el celular la semana se ve de a un día, con selector de día y los huecos sin cubrir primero. */
+function MobileWeek({ rows, from, today, day, onDay, holiday, onCover }: { rows: Asg[]; from: DateTime; today: string; day: string | null; onDay: (d: string) => void; holiday: (d: string) => { name: string } | undefined; onCover?: (a: Asg) => void }) {
+  const days = Array.from({ length: 7 }, (_, i) => from.plus({ days: i }));
+  const iso = (d: DateTime) => d.toFormat('yyyy-MM-dd');
+  const sel = day && days.some((d) => iso(d) === day) ? day : days.some((d) => iso(d) === today) ? today : iso(days[0]);
+  const list = rows.filter((r) => workDayOf(r) === sel).sort((a, b) => Number(!a.employee || a.status === 'SIN_CUBRIR') > Number(!b.employee || b.status === 'SIN_CUBRIR') ? -1 : a.startAt.localeCompare(b.startAt));
+  const h = holiday(sel);
+  return (
+    <div className="stack-sm">
+      <div className="day-picker" role="tablist" aria-label="Día de la semana">
+        {days.map((d, i) => {
+          const k = iso(d);
+          const unc = rows.some((r) => workDayOf(r) === k && (!r.employee || r.status === 'SIN_CUBRIR'));
+          return (
+            <button key={k} role="tab" aria-selected={k === sel} className={k === sel ? 'on' : ''} onClick={() => onDay(k)}>
+              <span>{WD[i]}</span>
+              <strong>{d.day}</strong>
+              {unc && <span style={{ color: 'var(--danger)', fontSize: 10 }}>● hueco</span>}
+            </button>
+          );
+        })}
+      </div>
+      {h && <div className="callout info small"><div>Feriado: {h.name}</div></div>}
+      <DayList rows={list} onCover={onCover} />
+    </div>
+  );
+}
+
+function workDayOf(a: Asg) {
+  return DateTime.fromISO(a.startAt).setZone(TZ).toFormat('yyyy-MM-dd');
 }
 
 function ShiftChip({ a, onCover }: { a: Asg; onCover?: (a: Asg) => void }) {
@@ -188,7 +246,7 @@ function DayList({ rows, onCover }: { rows: Asg[]; onCover?: (a: Asg) => void })
   if (!rows.length) return <Empty title="No hay turnos este día para el sector" />;
   return (
     <div className="table-wrap">
-      <table className="table">
+      <table className="table stack">
         <thead><tr><th>Horario</th><th>Turno</th><th>Empleado</th><th>Asistencia</th><th>Notas</th><th className="actions" /></tr></thead>
         <tbody>
           {rows.map((a) => {
@@ -197,12 +255,12 @@ function DayList({ rows, onCover }: { rows: Asg[]; onCover?: (a: Asg) => void })
               <tr key={a.id} className={unc ? 'row-urgent' : ''}>
                 <td className="nowrap">{time(a.startAt)} – {time(a.endAt)}</td>
                 <td><span className="chip" style={{ background: a.shift.color + '1f', color: a.shift.color, display: 'inline-block', margin: 0 }}>{a.shift.name}</span></td>
-                <td>
+                <td className="primary first">
                   {a.employee ? <Person id={a.employee.id} name={a.employee.name} color={a.employee.avatarColor} meta={a.replaces ? `Reemplaza a ${a.replaces.name}` : a.employee.position} /> : <Badge tone="danger">Sin cubrir</Badge>}
                 </td>
                 <td>{a.attendanceStatus ? <StatusBadge map={attendanceStatus} value={a.attendanceStatus} /> : '—'}</td>
-                <td className="small muted">{a.notes ?? ''}</td>
-                <td className="actions">
+                <td className={`small muted ${a.notes ? '' : 'opt'}`}>{a.notes ?? ''}</td>
+                <td className="actions end">
                   {onCover && (unc || a.attendanceStatus === 'AUSENTE') && <button className="btn btn-sm btn-primary" onClick={() => onCover(a)}><UserPlus size={14} /> {unc ? 'Cubrir' : 'Reemplazar'}</button>}
                 </td>
               </tr>
@@ -267,8 +325,8 @@ function CoverModal({ a, onClose }: { a: Asg; onClose: () => void }) {
       footer={<><button className="btn" onClick={onClose}>Cancelar</button><button className="btn btn-primary" disabled={!emp || reason.length < 3 || m.isPending} onClick={() => m.mutate(undefined)}>Confirmar</button></>}
     >
       <Field label="Buscar reemplazo" hint="Se muestran primero las personas del mismo sector. El sistema verifica que no tengan otro turno superpuesto.">
-        <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nombre o legajo (vacío = mismo sector)" />
-        <select className="select" size={6} value={emp} onChange={(e) => setEmp(e.target.value)} style={{ height: 'auto' }}>
+        <input className="input" aria-label="Buscar empleado" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nombre o legajo (vacío = mismo sector)" />
+        <select className="select" aria-label="Empleado" size={6} value={emp} onChange={(e) => setEmp(e.target.value)} style={{ height: 'auto' }}>
           {(cands.data?.rows ?? []).filter((r) => r.id !== a.employee?.id).slice(0, 40).map((r) => (
             <option key={r.id} value={r.id}>{r.name} · {r.position} · {r.sector}{r.todayStatus ? ` · hoy: ${attendanceStatus[r.todayStatus]?.label}` : ''}</option>
           ))}

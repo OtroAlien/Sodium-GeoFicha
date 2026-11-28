@@ -7,7 +7,7 @@ import { useAction, useMeta } from '../lib/app';
 import { useAuth } from '../lib/auth';
 import { date, dateTime, minutes, relative, time, todayIso, workDay } from '../lib/format';
 import { attendanceStatus, bio, checkStatus, clockStatus, employeeStatus, employeeType, geofence, incidentStatus, incidentType, requestStatus, requestType } from '../lib/labels';
-import { Avatar, Badge, Card, Empty, Field, Kv, Loading, Modal, Select, Severity, SimBadge, StatusBadge, Switch, Tabs } from '../components/ui';
+import { Avatar, Badge, Card, Empty, Field, Kv, Loading, Modal, Select, Severity, SimBadge, StatusBadge, Switch, Tabs, rowLink } from '../components/ui';
 import { useDrawers } from '../components/GlobalDrawers';
 import { NewIncidentModal } from './Incidents';
 
@@ -212,7 +212,7 @@ export function EmployeeProfile() {
                   <thead><tr><th>Fecha y hora</th><th>Tipo</th><th>Origen</th><th>Ubicación</th><th>Rostro</th><th>Riesgo</th><th>Estado</th></tr></thead>
                   <tbody>
                     {data.clockEvents.map((c) => (
-                      <tr key={c.id} className="clickable" onClick={() => openClock(c.id)}>
+                      <tr key={c.id} className="clickable" {...rowLink(() => openClock(c.id))}>
                         <td className="nowrap">{dateTime(c.correctedTimestamp ?? c.timestamp)}{c.correctedTimestamp && <div className="xs muted">original {time(c.timestamp)}</div>}</td>
                         <td>{c.type === 'ENTRADA' ? 'Entrada' : 'Salida'} {c.isSimulated && <SimBadge />}</td>
                         <td className="small">{c.source === 'KIOSCO' ? 'Kiosco' : c.source === 'MANUAL' ? 'Manual' : 'App'}</td>
@@ -235,7 +235,7 @@ export function EmployeeProfile() {
                   <thead><tr><th>Incidencia</th><th>Fecha</th><th>Gravedad</th><th>Estado</th></tr></thead>
                   <tbody>
                     {data.incidents.map((i) => (
-                      <tr key={i.id} className="clickable" onClick={() => openIncident(i.id)}>
+                      <tr key={i.id} className="clickable" {...rowLink(() => openIncident(i.id))}>
                         <td><span className="strong">{incidentType[i.type]}</span> {i.isSimulated && <SimBadge />}<div className="xs muted truncate" style={{ maxWidth: 420 }}>{i.code} · {i.description}</div></td>
                         <td className="small nowrap">{dateTime(i.occurredAt)}</td>
                         <td><Severity value={i.severity} /></td>
@@ -311,7 +311,7 @@ export function Timeline({ items }: { items: Profile['timeline'] }) {
         <div key={i} className={`tl-item ${t.tone ?? ''}`}>
           <div className="tl-when">{relative(t.at)}</div>
           <div className="tl-title">
-            {t.link ? <a href="#" onClick={(ev) => { ev.preventDefault(); openIncident(t.link!.split('/').pop()!); }}>{t.title}</a> : t.title}
+            {t.link ? <button type="button" className="link-btn" onClick={() => openIncident(t.link!.split('/').pop()!)}>{t.title}</button> : t.title}
           </div>
           {t.detail && <div className="tl-detail">{t.detail}</div>}
         </div>

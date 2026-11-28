@@ -75,7 +75,7 @@ function NumField({ label, hint, value, onChange, disabled, suffix = 'min' }: { 
   return (
     <Field label={label} hint={hint}>
       <div className="row" style={{ gap: 8 }}>
-        <input type="number" className="input" style={{ width: 110 }} value={value} disabled={disabled} onChange={(e) => onChange(Number(e.target.value))} />
+        <input type="number" className="input" aria-label={label} style={{ width: 110 }} value={value} disabled={disabled} onChange={(e) => onChange(Number(e.target.value))} />
         <span className="small muted">{suffix}</span>
       </div>
     </Field>
@@ -260,7 +260,7 @@ function Users() {
             {data.users.map((u) => (
               <tr key={u.id}>
                 <td><span className="strong">{u.name}</span><div className="xs muted">{u.email}</div></td>
-                <td>{manage ? <Select value={u.role.id} onChange={(v) => upUser.mutate({ id: u.id, body: { roleId: v } })} options={data.roles.map((r) => ({ value: r.id, label: r.name }))} /> : roleLabel[u.role.key] ?? u.role.name}</td>
+                <td>{manage ? <Select label={`Rol de ${u.name}`} value={u.role.id} onChange={(v) => upUser.mutate({ id: u.id, body: { roleId: v } })} options={data.roles.map((r) => ({ value: r.id, label: r.name }))} /> : roleLabel[u.role.key] ?? u.role.name}</td>
                 <td className="small">{u.role.key === 'SUPERVISOR' ? u.sectors.join(', ') || 'Sin sectores' : u.role.key === 'EMPLEADO' ? 'Solo sus datos' : 'Toda la organización'}</td>
                 <td className="small">{u.lastLoginAt ? relative(u.lastLoginAt) : <span className="muted">Nunca</span>}</td>
                 <td><Switch checked={u.active} disabled={!manage} onChange={(v) => upUser.mutate({ id: u.id, body: { active: v } })} label="Activo" /></td>
@@ -270,7 +270,7 @@ function Users() {
         </table>
       </div>
       <div>
-        <div className="section-title"><h3>Permisos por rol</h3><div className="spacer" /><Select value={role.id} onChange={setRoleSel} options={data.roles.map((r) => ({ value: r.id, label: `${r.name} (${r._count.users})` }))} /></div>
+        <div className="section-title"><h3>Permisos por rol</h3><div className="spacer" /><Select label="Rol a editar" value={role.id} onChange={setRoleSel} options={data.roles.map((r) => ({ value: r.id, label: `${r.name} (${r._count.users})` }))} /></div>
         {role.description && <p className="small muted" style={{ marginBottom: 10 }}>{role.description}</p>}
         <div className="grid-2" style={{ gap: 6 }}>
           {Object.entries(data.permissions).map(([k, label]) => (

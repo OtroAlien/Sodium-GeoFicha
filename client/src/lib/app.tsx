@@ -31,8 +31,11 @@ const read = (k: string) => {
   }
 };
 export function ScopeProvider({ children }: { children: ReactNode }) {
-  const [siteId, setSiteId] = useState(read('gf.site'));
-  const [sectorId, setSectorId] = useState(read('gf.sector'));
+  // El filtro global de sede/sector del encabezado se quitó (cada pantalla tiene el suyo).
+  // Se mantiene el contexto vacío para no romper las pantallas que lo leen.
+  const [siteId, setSiteId] = useState('');
+  const [sectorId, setSectorId] = useState('');
+  void read;
   const save = (k: string, v: string) => {
     try {
       localStorage.setItem(k, v);
