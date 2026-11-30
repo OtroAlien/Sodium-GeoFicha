@@ -1,0 +1,19 @@
+{
+  "name": "sodium-geoficha",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sodium GeoFicha — control de asistencia con geolocalización, verificación de identidad y gestión de incidencias (demo funcional).",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "postinstall": "npm --prefix server ci --include=dev && npm --prefix client ci --include=dev",
+    "build": "npm --prefix server run build && npm --prefix client run build",
+    "start": "npm --prefix server run db:deploy && npm --prefix server start",
+    "dev:api": "npm --prefix server run dev",
+    "dev:web": "npm --prefix client run dev",
+    "db:migrate": "npm --prefix server run db:migrate",
+    "db:seed": "npm --prefix server run db:seed",
+    "typecheck": "npm --prefix server run typecheck && npm --prefix client exec tsc -- -b"
+  }
+}

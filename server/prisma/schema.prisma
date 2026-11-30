@@ -1,0 +1,888 @@
+// Sodium GeoFicha — modelo de datos
+// Arquitectura multiempresa: toda entidad operativa pertenece a una Company (companyId)
+// y todas las consultas del backend se filtran por la empresa del usuario autenticado.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Enums
+// ─────────────────────────────────────────────────────────────
+
+enum CompanyStatus {
+  ACTIVA
+  SUSPENDIDA
+  PRUEBA
+}
+
+enum EmployeeType {
+  MEDICO
+  ENFERMERIA
+  ADMINISTRATIVO
+  TECNICO
+  LIMPIEZA
+  SEGURIDAD
+  MANTENIMIENTO
+  RRHH
+  DIRECCION
+}
+
+enum EmployeeStatus {
+  ACTIVO
+  LICENCIA
+  SUSPENDIDO
+  BAJA
+}
+
+enum ShiftType {
+  MANANA
+  TARDE
+  NOCHE
+  ROTATIVO
+  GUARDIA_12
+  GUARDIA_24
+  FIN_DE_SEMANA
+  FERIADO
+  ESPECIAL
+}
+
+enum AssignmentStatus {
+  PROGRAMADO
+  REEMPLAZO
+  CAMBIO_TURNO
+  SIN_CUBRIR
+  CANCELADO
+}
+
+enum AttendanceStatus {
+  PROGRAMADO // turno todavía no comenzó
+  PRESENTE
+  TARDE
+  AUSENTE
+  FUERA_DE_SEDE
+  CONTROL_PENDIENTE
+  CONTROL_INCUMPLIDO
+  SOSPECHOSO
+  INCOMPLETO
+  LICENCIA
+  SALIDA_REGISTRADA
+}
+
+enum ClockType {
+  ENTRADA
+  SALIDA
+}
+
+enum ClockSource {
+  APP
+  KIOSCO
+  MANUAL
+  SIMULADOR
+}
+
+enum GeofenceStatus {
+  DENTRO
+  FUERA
+  IMPRECISA
+  SOSPECHOSA
+  NO_DISPONIBLE
+}
+
+enum BiometricResult {
+  APROBADO
+  FALLIDO
+  SOSPECHOSO
+  NO_REALIZADO
+}
+
+enum ClockStatus {
+  CORRECTO
+  APROBADO
+  PENDIENTE
+  A_REVISAR
+  SOSPECHOSO
+  RECHAZADO
+  CORREGIDO
+}
+
+enum IncidentType {
+  AUSENCIA
+  TARDANZA
+  FICHAJE_INCOMPLETO
+  FICHAJE_DUPLICADO
+  FUERA_DE_GEOCERCA
+  GPS_SOSPECHOSO
+  FICHAJE_SOSPECHOSO
+  CONTROL_NO_RESPONDIDO
+  SALIDA_ANTICIPADA
+  HORAS_EXTRA
+  ERROR_RECONOCIMIENTO
+  ERROR_UBICACION
+  DISPOSITIVO_NO_VALIDO
+  MANUAL
+}
+
+enum Severity {
+  INFORMATIVA
+  ATENCION
+  ALTA
+  URGENTE
+}
+
+enum IncidentStatus {
+  NUEVA
+  PENDIENTE_REVISION
+  EN_REVISION
+  ESPERANDO_EMPLEADO
+  JUSTIFICADA
+  APROBADA
+  RECHAZADA
+  RESUELTA
+  CERRADA
+}
+
+enum PresenceCheckStatus {
+  PENDIENTE
+  RESPONDIDO
+  NO_RESPONDIDO
+  FUERA_DE_SEDE
+  FALLIDO
+  CANCELADO
+}
+
+enum TriggerSource {
+  AUTOMATICO
+  MANUAL
+  SIMULADOR
+}
+
+enum RequestType {
+  LICENCIA
+  ENFERMEDAD
+  VACACIONES
+  AUSENCIA_JUSTIFICADA
+  PERMISO
+  CAMBIO_TURNO
+  CORRECCION_FICHAJE
+  JUSTIFICACION
+  OTRA
+}
+
+enum RequestStatus {
+  PENDIENTE
+  APROBADA
+  RECHAZADA
+  REQUIERE_INFO
+}
+
+enum NotificationChannel {
+  INTERNA
+  PUSH
+  EMAIL
+  WHATSAPP
+}
+
+enum DeliveryStatus {
+  ENTREGADA // notificación interna real
+  SIMULADA // canal externo simulado en la demo
+  NO_CONFIGURADA
+  FALLIDA
+}
+
+enum EnrollmentStatus {
+  PENDIENTE
+  APROBADO
+  RECHAZADO
+  REENROLAMIENTO_SOLICITADO
+}
+
+enum EvidenceKind {
+  SELFIE
+  DOCUMENTO
+  UBICACION
+}
+
+enum ExportStatus {
+  COMPLETADO
+  FALLIDO
+}
+
+// ─────────────────────────────────────────────────────────────
+// Empresa (tenant)
+// ─────────────────────────────────────────────────────────────
+
+model Company {
+  id         String        @id @default(cuid())
+  name       String
+  legalName  String?
+  slug       String        @unique
+  industry   String        @default("Salud")
+  status     CompanyStatus @default(ACTIVA)
+  plan       String        @default("Demo")
+  timezone   String        @default("America/Argentina/Buenos_Aires")
+  logoUrl    String?
+  brandColor String?       @default("#1d4ed8")
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  settings          CompanySettings?
+  roles             Role[]
+  users             User[]
+  sites             Site[]
+  departments       Department[]
+  sectors           Sector[]
+  employees         Employee[]
+  shifts            Shift[]
+  rotationPatterns  RotationPattern[]
+  assignments       ShiftAssignment[]
+  attendances       Attendance[]
+  clockEvents       ClockEvent[]
+  incidents         AttendanceIncident[]
+  presenceChecks    PresenceCheck[]
+  notifications     Notification[]
+  notificationRules NotificationRule[]
+  requests          LeaveRequest[]
+  devices           Device[]
+  enrollments       FaceEnrollment[]
+  evidences         Evidence[]
+  auditLogs         AuditLog[]
+  exportJobs        ExportJob[]
+  holidays          Holiday[]
+  riskAssessments   RiskAssessment[]
+}
+
+model CompanySettings {
+  id                       String  @id @default(cuid())
+  companyId                String  @unique
+  company                  Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  absenceGraceMinutes      Int     @default(30) // margen para declarar ausencia
+  incompleteGraceMinutes   Int     @default(60) // margen tras fin de turno para fichaje incompleto
+  lateToleranceMinutes     Int     @default(5)
+  earlyLeaveToleranceMin   Int     @default(10)
+  overtimeThresholdMinutes Int     @default(30)
+  gpsMinAccuracyMeters     Int     @default(60)
+  riskReviewThreshold      Int     @default(50)
+  photoRetentionDays       Int     @default(90)
+  engineHeartbeatAt        DateTime? // último ciclo del motor: sirve para detectar cortes del servicio
+  outageFrom               DateTime? // último corte detectado
+  outageTo                 DateTime?
+  locationOnlyDuringShift  Boolean @default(true)
+  requireConsent           Boolean @default(true)
+  presenceChecks           Json // { enabled, perShift, responseMinutes, retries, sectorIds, shiftTypes, mode, windowStart, windowEnd }
+  channels                 Json // { INTERNA: true, PUSH: {...}, EMAIL: {...}, WHATSAPP: {...} }
+  integrations             Json // { biometria, nomina, ... }
+  updatedAt                DateTime @updatedAt
+}
+
+model Holiday {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  date      DateTime @db.Date
+  name      String
+
+  @@unique([companyId, date])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Usuarios, roles y permisos
+// ─────────────────────────────────────────────────────────────
+
+model Role {
+  id          String   @id @default(cuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  key         String // ADMIN | RRHH | SUPERVISOR | EMPLEADO
+  name        String
+  description String?
+  permissions String[]
+  users       User[]
+
+  @@unique([companyId, key])
+}
+
+model User {
+  id           String    @id @default(cuid())
+  companyId    String
+  company      Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  email        String    @unique
+  passwordHash String
+  name         String
+  roleId       String
+  role         Role      @relation(fields: [roleId], references: [id])
+  employeeId   String?   @unique
+  employee     Employee? @relation("UserEmployee", fields: [employeeId], references: [id])
+  active       Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+
+  supervisedSectors Sector[]             @relation("SectorSupervisorUser")
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+  assignedIncidents AttendanceIncident[] @relation("IncidentAssignee")
+  incidentActivity  IncidentActivity[]
+  reviewedRequests  LeaveRequest[]       @relation("RequestReviewer")
+  corrections       ClockCorrection[]
+  exportJobs        ExportJob[]
+  evidenceAccess    EvidenceAccessLog[]
+  enrollmentsSupervised FaceEnrollment[] @relation("EnrollmentSupervisor")
+
+  @@index([companyId])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Estructura organizacional
+// ─────────────────────────────────────────────────────────────
+
+model Site {
+  id            String   @id @default(cuid())
+  companyId     String
+  company       Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name          String
+  code          String
+  address       String
+  lat           Float
+  lng           Float
+  radiusMeters  Int      @default(150)
+  active        Boolean  @default(true)
+  managerName   String?
+  wifiSsids     String[] // señales auxiliares: Wi-Fi autorizado
+  beaconIds     String[] // balizas Bluetooth autorizadas
+  createdAt     DateTime @default(now())
+
+  buildings   Building[]
+  sectors     Sector[]
+  employees   Employee[]  @relation("EmployeeHomeSite")
+  authorized  Employee[]  @relation("EmployeeAuthorizedSites")
+  clockEvents ClockEvent[]
+
+  @@unique([companyId, code])
+}
+
+model Building {
+  id      String   @id @default(cuid())
+  siteId  String
+  site    Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  name    String
+  sectors Sector[]
+}
+
+model Department {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name      String
+  sectors   Sector[]
+}
+
+model Sector {
+  id               String      @id @default(cuid())
+  companyId        String
+  company          Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name             String
+  siteId           String
+  site             Site        @relation(fields: [siteId], references: [id])
+  buildingId       String?
+  building         Building?   @relation(fields: [buildingId], references: [id])
+  departmentId     String?
+  department       Department? @relation(fields: [departmentId], references: [id])
+  phoneRestricted  Boolean     @default(false) // sector sin uso de celular → kiosco
+  supervisorUserId String?
+  supervisorUser   User?       @relation("SectorSupervisorUser", fields: [supervisorUserId], references: [id])
+
+  employees   Employee[]
+  assignments ShiftAssignment[]
+
+  @@index([companyId])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Empleados
+// ─────────────────────────────────────────────────────────────
+
+model Employee {
+  id            String         @id @default(cuid())
+  companyId     String
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  legajo        String
+  dni           String
+  firstName     String
+  lastName      String
+  position      String
+  type          EmployeeType
+  status        EmployeeStatus @default(ACTIVO)
+  sectorId      String
+  sector        Sector         @relation(fields: [sectorId], references: [id])
+  siteId        String
+  site          Site           @relation("EmployeeHomeSite", fields: [siteId], references: [id])
+  authorizedSites Site[]       @relation("EmployeeAuthorizedSites")
+  supervisorId  String?
+  supervisor    Employee?      @relation("EmployeeSupervisor", fields: [supervisorId], references: [id])
+  reports       Employee[]     @relation("EmployeeSupervisor")
+  usualShiftId  String?
+  usualShift    Shift?         @relation(fields: [usualShiftId], references: [id])
+  hireDate      DateTime       @db.Date
+  email         String?
+  phone         String?
+  avatarColor   String         @default("#64748b")
+  usesKiosk     Boolean        @default(false)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  user           User?                @relation("UserEmployee")
+  assignments    ShiftAssignment[]    @relation("AssignmentEmployee")
+  replacedIn     ShiftAssignment[]    @relation("AssignmentReplaces")
+  attendances    Attendance[]
+  clockEvents    ClockEvent[]
+  incidents      AttendanceIncident[]
+  presenceChecks PresenceCheck[]
+  requests       LeaveRequest[]
+  devices        Device[]
+  enrollments    FaceEnrollment[]
+  evidences      Evidence[]
+  notifications  Notification[]
+
+  @@unique([companyId, legajo])
+  @@index([companyId, sectorId])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Turnos y planificación
+// ─────────────────────────────────────────────────────────────
+
+model Shift {
+  id                 String    @id @default(cuid())
+  companyId          String
+  company            Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name               String
+  code               String
+  type               ShiftType
+  startTime          String // "07:00" hora local de la empresa
+  durationMinutes    Int
+  breakMinutes       Int       @default(0)
+  toleranceInMinutes Int       @default(5)
+  toleranceOutMinutes Int      @default(10)
+  overtimeAfterMinutes Int     @default(30)
+  weekdays           Int[] // 1 = lunes … 7 = domingo
+  color              String    @default("#2563eb")
+  active             Boolean   @default(true)
+  notes              String?
+
+  assignments ShiftAssignment[]
+  employees   Employee[]
+
+  @@unique([companyId, code])
+}
+
+model RotationPattern {
+  id          String  @id @default(cuid())
+  companyId   String
+  company     Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  sequence    Json // ["M","M","T","T","N","N","F","F"] — códigos de turno, F = franco
+}
+
+model ShiftAssignment {
+  id                 String           @id @default(cuid())
+  companyId          String
+  company            Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employeeId         String?
+  employee           Employee?        @relation("AssignmentEmployee", fields: [employeeId], references: [id])
+  shiftId            String
+  shift              Shift            @relation(fields: [shiftId], references: [id])
+  sectorId           String
+  sector             Sector           @relation(fields: [sectorId], references: [id])
+  date               DateTime         @db.Date // fecha laboral (día en que comienza el turno)
+  startAt            DateTime
+  endAt              DateTime
+  status             AssignmentStatus @default(PROGRAMADO)
+  replacesEmployeeId String?
+  replacesEmployee   Employee?        @relation("AssignmentReplaces", fields: [replacesEmployeeId], references: [id])
+  notes              String?
+  createdAt          DateTime         @default(now())
+
+  attendance Attendance?
+
+  @@index([companyId, date])
+  @@index([employeeId, date])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Asistencia y fichajes
+// ─────────────────────────────────────────────────────────────
+
+model Attendance {
+  id                String           @id @default(cuid())
+  companyId         String
+  company           Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employeeId        String
+  employee          Employee         @relation(fields: [employeeId], references: [id])
+  assignmentId      String           @unique
+  assignment        ShiftAssignment  @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  date              DateTime         @db.Date
+  status            AttendanceStatus @default(PROGRAMADO)
+  firstInAt         DateTime?
+  lastOutAt         DateTime?
+  lateMinutes       Int              @default(0)
+  earlyLeaveMinutes Int              @default(0)
+  overtimeMinutes   Int              @default(0)
+  workedMinutes     Int              @default(0)
+  lastCheckAt       DateTime?
+  lastCheckStatus   PresenceCheckStatus?
+  updatedAt         DateTime         @updatedAt
+
+  clockEvents    ClockEvent[]
+  incidents      AttendanceIncident[]
+  presenceChecks PresenceCheck[]
+  corrections    ClockCorrection[]
+
+  @@index([companyId, date])
+}
+
+model ClockEvent {
+  id                 String          @id @default(cuid())
+  companyId          String
+  company            Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employeeId         String
+  employee           Employee        @relation(fields: [employeeId], references: [id])
+  attendanceId       String?
+  attendance         Attendance?     @relation(fields: [attendanceId], references: [id])
+  type               ClockType
+  timestamp          DateTime // valor ORIGINAL, nunca se sobrescribe
+  correctedTimestamp DateTime? // valor corregido (si existe corrección)
+  siteId             String?
+  site               Site?           @relation(fields: [siteId], references: [id])
+  lat                Float?
+  lng                Float?
+  accuracyMeters     Float?
+  distanceMeters     Int?
+  geofenceStatus     GeofenceStatus  @default(DENTRO)
+  deviceId           String?
+  device             Device?         @relation(fields: [deviceId], references: [id])
+  source             ClockSource     @default(APP)
+  faceResult         BiometricResult @default(APROBADO)
+  faceScore          Float?
+  livenessResult     BiometricResult @default(APROBADO)
+  riskScore          Int             @default(0)
+  riskSignals        Json            @default("[]")
+  status             ClockStatus     @default(CORRECTO)
+  evidenceId         String?         @unique
+  evidence           Evidence?       @relation(fields: [evidenceId], references: [id])
+  isSimulated        Boolean         @default(false)
+  createdAt          DateTime        @default(now())
+
+  corrections     ClockCorrection[]
+  incidents       AttendanceIncident[]
+  riskAssessments RiskAssessment[]
+
+  @@index([companyId, timestamp])
+  @@index([employeeId, timestamp])
+}
+
+model ClockCorrection {
+  id             String      @id @default(cuid())
+  attendanceId   String
+  attendance     Attendance  @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
+  clockEventId   String?
+  clockEvent     ClockEvent? @relation(fields: [clockEventId], references: [id])
+  field          String // "ENTRADA" | "SALIDA"
+  originalValue  String? // ISO o "sin registro"
+  correctedValue String
+  reason         String
+  userId         String
+  user           User        @relation(fields: [userId], references: [id])
+  createdAt      DateTime    @default(now())
+}
+
+model Device {
+  id              String   @id @default(cuid())
+  companyId       String
+  company         Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employeeId      String?
+  employee        Employee? @relation(fields: [employeeId], references: [id])
+  kind            String   @default("MOVIL") // MOVIL | KIOSCO
+  platform        String // Android | iOS | Tablet
+  model           String
+  fingerprint     String
+  isRooted        Boolean  @default(false)
+  isEmulator      Boolean  @default(false)
+  mockLocationApp Boolean  @default(false)
+  integrity       String   @default("OK") // OK | DUDOSA | COMPROMETIDA
+  trusted         Boolean  @default(true)
+  firstSeenAt     DateTime @default(now())
+  lastSeenAt      DateTime @default(now())
+
+  clockEvents ClockEvent[]
+
+  @@unique([companyId, fingerprint])
+}
+
+model FaceEnrollment {
+  id               String           @id @default(cuid())
+  companyId        String
+  company          Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employeeId       String
+  employee         Employee         @relation(fields: [employeeId], references: [id])
+  status           EnrollmentStatus @default(PENDIENTE)
+  provider         String           @default("SIMULADO") // futuro: AWS_REKOGNITION
+  templateRef      String? // referencia opaca al proveedor biométrico
+  consentAt        DateTime?
+  supervisedById   String?
+  supervisedBy     User?            @relation("EnrollmentSupervisor", fields: [supervisedById], references: [id])
+  notes            String?
+  createdAt        DateTime         @default(now())
+  approvedAt       DateTime?
+}
+
+model RiskAssessment {
+  id              String         @id @default(cuid())
+  companyId       String
+  company         Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  clockEventId    String?
+  clockEvent      ClockEvent?    @relation(fields: [clockEventId], references: [id])
+  presenceCheckId String?
+  presenceCheck   PresenceCheck? @relation(fields: [presenceCheckId], references: [id])
+  score           Int
+  level           String // BAJO | MEDIO | ALTO
+  signals         Json // [{ code, label, weight }]
+  engineVersion   String         @default("demo-1")
+  createdAt       DateTime       @default(now())
+}
+
+model Evidence {
+  id            String       @id @default(cuid())
+  companyId     String
+  company       Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employeeId    String
+  employee      Employee     @relation(fields: [employeeId], references: [id])
+  kind          EvidenceKind
+  storageKey    String // clave en almacenamiento privado (bucket). Nunca URL pública.
+  mimeType      String       @default("image/svg+xml")
+  isPlaceholder Boolean      @default(true) // en la demo: imagen simulada
+  expiresAt     DateTime? // retención configurable
+  createdAt     DateTime     @default(now())
+
+  clockEvent    ClockEvent?
+  presenceCheck PresenceCheck?
+  request       LeaveRequest?
+  accessLogs    EvidenceAccessLog[]
+}
+
+model EvidenceAccessLog {
+  id         String   @id @default(cuid())
+  evidenceId String
+  evidence   Evidence @relation(fields: [evidenceId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User     @relation(fields: [userId], references: [id])
+  accessedAt DateTime @default(now())
+}
+
+// ─────────────────────────────────────────────────────────────
+// Controles de presencia
+// ─────────────────────────────────────────────────────────────
+
+model PresenceCheck {
+  id             String              @id @default(cuid())
+  companyId      String
+  company        Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employeeId     String
+  employee       Employee            @relation(fields: [employeeId], references: [id])
+  attendanceId   String?
+  attendance     Attendance?         @relation(fields: [attendanceId], references: [id])
+  requestedAt    DateTime
+  dueAt          DateTime
+  respondedAt    DateTime?
+  status         PresenceCheckStatus @default(PENDIENTE)
+  triggeredBy    TriggerSource       @default(AUTOMATICO)
+  attempt        Int                 @default(1)
+  lat            Float?
+  lng            Float?
+  distanceMeters Int?
+  geofenceStatus GeofenceStatus?
+  faceResult     BiometricResult?
+  evidenceId     String?             @unique
+  evidence       Evidence?           @relation(fields: [evidenceId], references: [id])
+  isSimulated    Boolean             @default(false)
+
+  incidents       AttendanceIncident[]
+  riskAssessments RiskAssessment[]
+
+  @@index([companyId, requestedAt])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Incidencias
+// ─────────────────────────────────────────────────────────────
+
+model AttendanceIncident {
+  id               String         @id @default(cuid())
+  number           Int // correlativo por empresa → "INC-0042"
+  companyId        String
+  company          Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employeeId       String
+  employee         Employee       @relation(fields: [employeeId], references: [id])
+  attendanceId     String?
+  attendance       Attendance?    @relation(fields: [attendanceId], references: [id])
+  clockEventId     String?
+  clockEvent       ClockEvent?    @relation(fields: [clockEventId], references: [id])
+  presenceCheckId  String?
+  presenceCheck    PresenceCheck? @relation(fields: [presenceCheckId], references: [id])
+  type             IncidentType
+  severity         Severity
+  status           IncidentStatus @default(NUEVA)
+  title            String
+  description      String
+  occurredAt       DateTime
+  expectedValue    String?
+  registeredValue  String?
+  minutes          Int? // demora / anticipo / extra
+  assignedToId     String?
+  assignedTo       User?          @relation("IncidentAssignee", fields: [assignedToId], references: [id])
+  escalated        Boolean        @default(false)
+  resolution       String?
+  resolvedAt       DateTime?
+  isSimulated      Boolean        @default(false)
+  dedupeKey        String? // evita incidencias duplicadas
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  activity      IncidentActivity[]
+  notifications Notification[]
+  requests      LeaveRequest[]
+
+  @@unique([companyId, number])
+  @@unique([companyId, dedupeKey])
+  @@index([companyId, status])
+}
+
+model IncidentActivity {
+  id         String             @id @default(cuid())
+  incidentId String
+  incident   AttendanceIncident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  userId     String?
+  user       User?              @relation(fields: [userId], references: [id])
+  kind       String // SISTEMA | COMENTARIO | ESTADO | NOTIFICACION
+  message    String
+  fromStatus IncidentStatus?
+  toStatus   IncidentStatus?
+  createdAt  DateTime           @default(now())
+}
+
+// ─────────────────────────────────────────────────────────────
+// Notificaciones
+// ─────────────────────────────────────────────────────────────
+
+model NotificationRule {
+  id             String                @id @default(cuid())
+  companyId      String
+  company        Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  incidentType   IncidentType
+  minMinutes     Int? // ej. tardanza > 15
+  minRiskScore   Int?
+  notifyRoles    String[] // RRHH | SUPERVISOR | ADMIN
+  channels       NotificationChannel[]
+  requiresApproval Boolean             @default(false)
+  active         Boolean               @default(true)
+  description    String
+}
+
+model Notification {
+  id          String             @id @default(cuid())
+  companyId   String
+  company     Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  incidentId  String?
+  incident    AttendanceIncident? @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  employeeId  String?
+  employee    Employee?          @relation(fields: [employeeId], references: [id])
+  type        String
+  priority    Severity
+  title       String
+  message     String
+  readAt      DateTime?
+  createdAt   DateTime           @default(now())
+
+  deliveries NotificationDelivery[]
+
+  @@index([userId, readAt])
+}
+
+model NotificationDelivery {
+  id             String              @id @default(cuid())
+  notificationId String
+  notification   Notification        @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  channel        NotificationChannel
+  status         DeliveryStatus
+  detail         String?
+  createdAt      DateTime            @default(now())
+}
+
+// ─────────────────────────────────────────────────────────────
+// Licencias, justificaciones y solicitudes
+// ─────────────────────────────────────────────────────────────
+
+model LeaveRequest {
+  id            String        @id @default(cuid())
+  companyId     String
+  company       Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employeeId    String
+  employee      Employee      @relation(fields: [employeeId], references: [id])
+  type          RequestType
+  startDate     DateTime      @db.Date
+  endDate       DateTime      @db.Date
+  reason        String
+  status        RequestStatus @default(PENDIENTE)
+  evidenceId    String?       @unique
+  evidence      Evidence?     @relation(fields: [evidenceId], references: [id])
+  incidentId    String?
+  incident      AttendanceIncident? @relation(fields: [incidentId], references: [id])
+  reviewerId    String?
+  reviewer      User?         @relation("RequestReviewer", fields: [reviewerId], references: [id])
+  reviewComment String?
+  reviewedAt    DateTime?
+  createdAt     DateTime      @default(now())
+}
+
+// ─────────────────────────────────────────────────────────────
+// Auditoría y exportaciones
+// ─────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  action    String // LOGIN | INCIDENCIA_ESTADO | FICHAJE_CORRECCION | ...
+  entity    String
+  entityId  String?
+  summary   String
+  before    Json?
+  after     Json?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([companyId, createdAt])
+}
+
+model ExportJob {
+  id        String       @id @default(cuid())
+  companyId String
+  company   Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User         @relation(fields: [userId], references: [id])
+  report    String
+  format    String
+  params    Json
+  rowCount  Int
+  status    ExportStatus @default(COMPLETADO)
+  createdAt DateTime     @default(now())
+}
